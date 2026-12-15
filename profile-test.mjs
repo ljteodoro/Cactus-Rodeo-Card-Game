@@ -127,5 +127,59 @@ assert.equal(apiPage.headers.get('x-robots-tag'),'noindex, nofollow');
 const preview=await published.fetch(new Request(primary+'/share-image.jpg'),{});
 assert.equal(preview.status,200);assert.equal(preview.headers.get('content-type'),'image/jpeg');
 assert.deepEqual(Array.from(new Uint8Array(await preview.arrayBuffer()).slice(0,3)),[255,216,255]);
+const gaEnv={GA_MEASUREMENT_ID:'G-TESTABCDE123'};
+for(const path of publicPaths){
+ const html=await (await published.fetch(new Request(primary+path),gaEnv)).text();
+ assert.match(html,/<script data-measurement-id="G-TESTABCDE123">/);
+ assert.doesNotMatch(html,/<script[^>]+src="https:\/\/www.googletagmanager/);
+ assert.match(html,/analytics_storage/);
+ assert.match(html,/rodeoAnalyticsConsentV1/);
+}
+for(const [url,env] of [[primary+'/',{}],[primary+'/',{GA_MEASUREMENT_ID:'<script>'}],[primary+'/?room=ABCDE23',gaEnv],[alternate+'/',gaEnv]]){
+ const html=await (await published.fetch(new Request(url),env)).text();
+ assert.doesNotMatch(html,/<script data-measurement-id=/);
+}
+console.log('Analytics routes passed: production-only, optional valid ID, no invite tracking, no eager Google script.');
 console.log('SEO passed: three canonical crawlable public pages, sitemap, robots, unique metadata, structured data, alternate hostname, private-room noindex, and share image.');
 console.log('Account API passed: secure cookie identity separation, recovery key sign-in, cross-origin and forged-header rejection, profile naming, active-game lock, resume, durable balance, two-win star, exact-once stats, leave, guest play.');
+
+{
+// Execute the actual browser-side integration in a minimal DOM test double.
+// Check consent gating, allowlisted events and parameters, and revocation.
+const {runInNewContext}=await import('node:vm');
+const analyticsScript=await readFile('src/analytics.js','utf8');
+function simulateAnalytics(saved){
+ const head=[],body=[],handlers={},values=new Map(saved?[['rodeoAnalyticsConsentV1',saved]]:[]);
+ const buttons=['deny','allow'].map(choice=>({dataset:{choice},addEventListener(type,handler){handlers[choice]=handler}}));
+ const element=tag=>({tag,dataset:{},setAttribute(){},querySelectorAll(){return buttons}});
+ const window={};
+ const document={currentScript:{dataset:{measurementId:'G-TESTABCDE123'}},title:'Cactus Rodeo',referrer:'https://example.com/path?secret=yes',cookie:'',head:{append(e){head.push(e)}},body:{append(e){body.push(e)}},createElement:element,querySelector(){return null}};
+ const localStorage={getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)};
+ runInNewContext(analyticsScript,{window,document,localStorage,location:{origin:primary,hostname:'cactusrodeogame.com',pathname:'/',search:'?utm_source=reddit&secret=hidden&utm_term=bad%40email.com'},URL,URLSearchParams,Set,Date});
+ return {window,head,body,handlers,values};
+}
+const a=simulateAnalytics(null);
+assert.equal(a.head.filter(e=>e.tag==='script').length,0);
+assert.equal(a.body[0].hidden,false);
+a.window.rodeoAnalytics('game_started','bot');
+assert.equal(a.window.dataLayer,undefined);
+a.handlers.allow();
+assert.equal(a.head.filter(e=>e.tag==='script').length,1);
+assert.equal(a.values.get('rodeoAnalyticsConsentV1'),'allow');
+a.window.rodeoAnalytics('game_started','bot');
+a.window.rodeoAnalytics('game_started','private-room-code');
+a.window.rodeoAnalytics('unapproved_event','friend');
+let calls=Array.from(a.window.dataLayer,x=>Array.from(x));
+assert.equal(calls.filter(x=>x[0]==='event'&&x[1]==='page_view').length,1);
+assert.equal(calls.filter(x=>x[0]==='event'&&x[1]==='game_started').length,1);
+assert.equal(calls.find(x=>x[1]==='game_started')[2].game_mode,'bot');
+assert.doesNotMatch(JSON.stringify(calls),/secret=|hidden|bad%40|private-room-code|unapproved_event/);
+assert.match(JSON.stringify(calls),/utm_source=reddit/);
+a.handlers.deny();
+assert.equal(a.window['ga-disable-G-TESTABCDE123'],true);
+a.window.rodeoAnalytics('round_completed','bot');
+assert.equal(a.window.dataLayer.some(x=>x[1]==='round_completed'),false);
+const denied=simulateAnalytics('deny');assert.equal(denied.head.filter(e=>e.tag==='script').length,0);
+console.log('Analytics browser passed: no load before consent, one page view, safe campaign attribution, allowlisted game events, opt out and remembered refusal.');
+
+}

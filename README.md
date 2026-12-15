@@ -82,6 +82,14 @@ The new public Worker automatically serves canonical and social metadata, a publ
 
 Search Console is free, but indexing or ranking is not guaranteed and can take days to weeks. https://developers.google.com/search/docs/crawling-indexing/ask-google-to-recrawl
 
+## Google Analytics 4 (optional)
+
+1. Create a free GA4 property at https://analytics.google.com/ for https://cactusrodeogame.com and create a Web data stream. Copy the Measurement ID (`G-...`). Disable Enhanced Measurement for the stream (manual page views and gameplay events are already implemented, and automatic form/link/history tracking is not needed).
+2. In the production Cloudflare Worker, open Settings > Variables and Secrets. Add a plain-text variable named `GA_MEASUREMENT_ID` with your exact Measurement ID, then deploy. The ID is public, not an API key. Without a valid ID, tracking and the optional analytics prompt remain off. If managing the Worker through Wrangler, preserve the variable in its production configuration or use `keep_vars` so subsequent deployments do not remove it.
+3. Visit the public domain in a fresh private browser window, choose Allow analytics, and check GA4 Reports > Realtime. Declining never blocks gameplay; you can change your choice using Analytics settings in the lobby, guide footer, or in-game rules. Preview/alternate Worker and private invite URLs are not tracked. The reported counts represent consenting visitors, not every visitor.
+4. Events: `page_view`, `game_started`, `round_completed`, `room_created`, `room_joined`, `invite_shared`. Custom event parameter `game_mode` is one of `bot`, `party`, or `friend`; register it as an event-scoped custom dimension if you want mode breakdowns. No player names, profile IDs, room codes, recovery keys, or cards are passed as custom event parameters. Ad consent is denied and Google Signals/ad personalization disabled in the tag. Optional UTM campaign tags are retained when they contain ordinary URL-safe campaign values.
+
+
 ## Tests
 
 Run `npm test` with Node 24. This exercises bot and multiplayer mechanics, betting, profile stats, secure recovery keys, cookie-based authentication, forged identity header and cross-origin rejection, and SEO endpoints using SQLite as a D1 test double. The ZIP contains a built copy; GitHub builds the same bundle from source using npm run build. Remote deployments need Cloudflare authorization and a fresh D1 database.

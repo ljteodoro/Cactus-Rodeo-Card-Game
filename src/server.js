@@ -14,6 +14,13 @@ function originPage(url,env){
   .replace('<!--GOOGLE_VERIFICATION-->',/^[A-Za-z0-9_-]{10,200}$/.test(verification)?'<meta name="google-site-verification" content="'+verification+'">':'');
  return page;
 }
+function analyticsPage(body,url,env){
+ const id=String(env.GA_MEASUREMENT_ID||'').trim();
+ if(!/^G-[A-Z0-9]{4,20}$/.test(id)||url.searchParams.has('room'))return body;
+ // Track the production custom domain only, not preview or test deployments.
+ if(url.hostname!=='cactusrodeogame.com'&&url.hostname!=='www.cactusrodeogame.com')return body;
+ return body.replace('</body>',()=>'<script data-measurement-id="'+id+'">'+ANALYTICS_JS+'</script></body>');
+}
 function publicResponse(req,body,headers,status=200){return new Response(req.method==='HEAD'?null:body,{status,headers:{'x-content-type-options':'nosniff',...headers}})}
 function htmlResponse(req,body,privatePage=false){return publicResponse(req,body,{'content-type':'text/html; charset=utf-8','cache-control':'no-cache','referrer-policy':'strict-origin-when-cross-origin','x-robots-tag':privatePage?'noindex, nofollow':'index, follow'})}
 
@@ -86,8 +93,8 @@ export default {async fetch(req,env){
   return new Response(req.method==='HEAD'?null:Uint8Array.from(atob(FAVICONS[ext]),c=>c.charCodeAt(0)),{headers:{'content-type':png?'image/png':'image/x-icon','cache-control':'public, max-age=86400','x-content-type-options':'nosniff'}});
  }
  if(url.pathname==='/share-image.jpg')return publicResponse(req,Uint8Array.from(atob(SOCIAL_IMAGE),c=>c.charCodeAt(0)),{'content-type':'image/jpeg','cache-control':'public, max-age=86400'});
- if(url.pathname==='/')return htmlResponse(req,originPage(url,env),url.searchParams.has('room'));
- if(Object.hasOwn(SEO_GUIDES,url.pathname))return htmlResponse(req,guidePage(url.pathname,publicOrigin(url)));
+ if(url.pathname==='/')return htmlResponse(req,analyticsPage(originPage(url,env),url,env),url.searchParams.has('room'));
+ if(Object.hasOwn(SEO_GUIDES,url.pathname))return htmlResponse(req,analyticsPage(guidePage(url.pathname,publicOrigin(url)),url,env));
  if(url.pathname.endsWith('/')&&Object.hasOwn(SEO_GUIDES,url.pathname.slice(0,-1)))return Response.redirect(publicOrigin(url)+url.pathname.slice(0,-1),301);
  if(url.pathname==='/robots.txt')return publicResponse(req,'User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: '+publicOrigin(url)+'/sitemap.xml\n',{'content-type':'text/plain; charset=utf-8','cache-control':'public,max-age=3600'});
  if(url.pathname==='/sitemap.xml'){
