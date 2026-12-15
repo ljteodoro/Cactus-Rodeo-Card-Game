@@ -12,7 +12,7 @@ class Statement{
  async run(){const r=sqlite.prepare(this.sql).run(...this.args);return {meta:{changes:Number(r.changes)}}}
 }
 const DB={prepare(sql){return new Statement(sql)},async batch(stmts){sqlite.exec('BEGIN');try{const r=[];for(const s of stmts)r.push(await s.run());sqlite.exec('COMMIT');return r}catch(e){sqlite.exec('ROLLBACK');throw e}}};
-const js=(await readFile('src/core.js','utf8'))+"\nconst PAGE='test';\n"+await readFile('src/server.js','utf8');
+const js=(await readFile('src/core.js','utf8'))+"\nconst PAGE='test';\n"+(await readFile('src/seo.js','utf8'))+'\n'+await readFile('src/server.js','utf8');
 const {default:worker}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
 const keys={};
 async function request(route,data={},headers={}){
@@ -85,4 +85,47 @@ for(const [path,mime,magic] of [['favicon.png?v=1','image/png',[137,80,78,71]],[
 const invite=await published.fetch(new Request('https://rodeo.example/?room=ABCDE23'),{DB});assert.equal(invite.headers.get('x-robots-tag'),'noindex, nofollow');
 assert.match(await (await published.fetch(new Request('https://rodeo.example/robots.txt'),{DB})).text(),/Disallow: \/api\//);
 assert.match(await (await published.fetch(new Request('https://rodeo.example/sitemap.xml'),{DB})).text(),/https:\/\/rodeo.example\//);
+// Verify the actual canonical public sitemap and SEO pages, not private rooms.
+const primary='https://cactusrodeogame.com';
+const alternate='https://cactus-rodeo-card-game.ljteodoro.workers.dev';
+const publicPaths=['/','/how-to-play','/strategy'];
+const publicSitemap=await published.fetch(new Request(primary+'/sitemap.xml'),{});
+assert.equal(publicSitemap.status,200);assert.match(publicSitemap.headers.get('content-type'),/application\/xml/);
+const xml=await publicSitemap.text();
+assert.deepEqual(Array.from(xml.matchAll(/<loc>(.*?)<\/loc>/g),m=>m[1]),publicPaths.map(path=>primary+path));
+assert.doesNotMatch(xml,/workers\.dev|room=|\/api\//);
+const robots=await (await published.fetch(new Request(primary+'/robots.txt'),{})).text();
+assert.match(robots,/Sitemap: https:\/\/cactusrodeogame\.com\/sitemap\.xml/);
+assert.match(robots,/Disallow: \/api\//);
+const titles=new Set();
+for(const path of publicPaths){
+ const response=await published.fetch(new Request(primary+path),{});
+ assert.equal(response.status,200);assert.equal(response.headers.get('x-robots-tag'),'index, follow');
+ const html=await response.text();
+ assert.ok(html.includes('<link rel="canonical" href="'+primary+path+'">'));
+ assert.ok(html.includes('<meta name="description"'));
+ assert.ok(html.includes('href="/how-to-play"')&&html.includes('href="/strategy"'));
+ assert.ok(html.includes('content="'+primary+'/share-image.jpg"'));
+ assert.doesNotMatch(html,/__PUBLIC_(HOME|ORIGIN)__|__SEO_SCHEMA__|__ROBOTS__/);
+ titles.add(html.match(/<title>(.*?)<\/title>/)[1]);
+ for(const match of html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/g))assert.equal(JSON.parse(match[1])['@context'],'https://schema.org');
+ const secondary=await (await published.fetch(new Request(alternate+path),{})).text();
+ assert.ok(secondary.includes('<link rel="canonical" href="'+primary+path+'">'));
+ const head=await published.fetch(new Request(primary+path,{method:'HEAD'}),{});
+ assert.equal(head.status,200);assert.equal(await head.text(),'');
+}
+assert.equal(titles.size,publicPaths.length);
+const otherSitemap=await (await published.fetch(new Request(alternate+'/sitemap.xml'),{})).text();
+assert.equal(otherSitemap,xml);
+assert.match(await invite.text(),/<meta name="robots" content="noindex, nofollow">/);
+const slash=await published.fetch(new Request(primary+'/how-to-play/'),{});
+assert.equal(slash.status,301);assert.equal(slash.headers.get('location'),primary+'/how-to-play');
+const missing=await published.fetch(new Request(primary+'/missing-page'),{});
+assert.equal(missing.status,404);assert.equal(missing.headers.get('x-robots-tag'),'noindex');
+const apiPage=await published.fetch(new Request(primary+'/api/profile',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}),{DB});
+assert.equal(apiPage.headers.get('x-robots-tag'),'noindex, nofollow');
+const preview=await published.fetch(new Request(primary+'/share-image.jpg'),{});
+assert.equal(preview.status,200);assert.equal(preview.headers.get('content-type'),'image/jpeg');
+assert.deepEqual(Array.from(new Uint8Array(await preview.arrayBuffer()).slice(0,3)),[255,216,255]);
+console.log('SEO passed: three canonical crawlable public pages, sitemap, robots, unique metadata, structured data, alternate hostname, private-room noindex, and share image.');
 console.log('Account API passed: secure cookie identity separation, recovery key sign-in, cross-origin and forged-header rejection, profile naming, active-game lock, resume, durable balance, two-win star, exact-once stats, leave, guest play.');

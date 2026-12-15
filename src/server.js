@@ -1,12 +1,21 @@
-function json(data,status=200,headers={}){return new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff',...headers}})}
+function json(data,status=200,headers={}){return new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','x-robots-tag':'noindex, nofollow',...headers}})}
 const KEY_PATTERN=/^[0-9a-f]{48}$/;
 const SESSION_COOKIE='__Host-rodeo';
 function tokenFrom(req){const token=(req.headers.get('cookie')||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(SESSION_COOKIE+'='))?.slice(SESSION_COOKIE.length+1)||'';return KEY_PATTERN.test(token)?token:null;}
 async function keyId(key){const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key));return Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');}
 function sessionCookie(key){return SESSION_COOKIE+'='+key+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+(key?31536000:0);}
 function escapeHTML(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
-function originPage(url,env){const home=escapeHTML(url.origin+'/');const verification=String(env.GOOGLE_SITE_VERIFICATION||'');
- return PAGE.replaceAll('__PUBLIC_HOME__',home).replace('<!--GOOGLE_VERIFICATION-->',/^[A-Za-z0-9_-]{10,200}$/.test(verification)?'<meta name="google-site-verification" content="'+verification+'">':'');}
+function originPage(url,env){
+ const origin=publicOrigin(url),privatePage=url.searchParams.has('room');
+ const verification=String(env.GOOGLE_SITE_VERIFICATION||'');
+ const page=PAGE.replaceAll('__PUBLIC_HOME__',escapeHTML(origin+'/')).replaceAll('__PUBLIC_ORIGIN__',escapeHTML(origin))
+  .replace('__SEO_SCHEMA__',()=>seoJSON(websiteSchema(origin)))
+  .replace('__ROBOTS__',privatePage?'noindex, nofollow':'index, follow, max-image-preview:large')
+  .replace('<!--GOOGLE_VERIFICATION-->',/^[A-Za-z0-9_-]{10,200}$/.test(verification)?'<meta name="google-site-verification" content="'+verification+'">':'');
+ return page;
+}
+function publicResponse(req,body,headers,status=200){return new Response(req.method==='HEAD'?null:body,{status,headers:{'x-content-type-options':'nosniff',...headers}})}
+function htmlResponse(req,body,privatePage=false){return publicResponse(req,body,{'content-type':'text/html; charset=utf-8','cache-control':'no-cache','referrer-policy':'strict-origin-when-cross-origin','x-robots-tag':privatePage?'noindex, nofollow':'index, follow'})}
 
 function cleanName(n){return String(n||'Player').trim().slice(0,22)||'Player'}
 async function identity(req,db){const token=tokenFrom(req);if(!token)return null;const id=await keyId(token);return (await db.prepare('SELECT id FROM profiles WHERE id=?').bind(id).first())?.id||null;}
@@ -76,10 +85,17 @@ export default {async fetch(req,env){
   const png=url.pathname.endsWith('.png'),ext=png?'png':'ico';
   return new Response(req.method==='HEAD'?null:Uint8Array.from(atob(FAVICONS[ext]),c=>c.charCodeAt(0)),{headers:{'content-type':png?'image/png':'image/x-icon','cache-control':'public, max-age=86400','x-content-type-options':'nosniff'}});
  }
- if(url.pathname==='/')return new Response(originPage(url,env),{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-cache','referrer-policy':'strict-origin-when-cross-origin','x-content-type-options':'nosniff','x-robots-tag':url.searchParams.has('room')?'noindex, nofollow':'index, follow'}});
- if(url.pathname==='/robots.txt')return new Response('User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: '+url.origin+'/sitemap.xml\n',{headers:{'content-type':'text/plain; charset=utf-8','cache-control':'public,max-age=3600'}});
- if(url.pathname==='/sitemap.xml')return new Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+escapeHTML(url.origin+'/')+'</loc></url></urlset>',{headers:{'content-type':'application/xml; charset=utf-8','cache-control':'public,max-age=3600'}});
- if(!url.pathname.startsWith('/api/'))return new Response('Not found',{status:404});
+ if(url.pathname==='/share-image.jpg')return publicResponse(req,Uint8Array.from(atob(SOCIAL_IMAGE),c=>c.charCodeAt(0)),{'content-type':'image/jpeg','cache-control':'public, max-age=86400'});
+ if(url.pathname==='/')return htmlResponse(req,originPage(url,env),url.searchParams.has('room'));
+ if(Object.hasOwn(SEO_GUIDES,url.pathname))return htmlResponse(req,guidePage(url.pathname,publicOrigin(url)));
+ if(url.pathname.endsWith('/')&&Object.hasOwn(SEO_GUIDES,url.pathname.slice(0,-1)))return Response.redirect(publicOrigin(url)+url.pathname.slice(0,-1),301);
+ if(url.pathname==='/robots.txt')return publicResponse(req,'User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: '+publicOrigin(url)+'/sitemap.xml\n',{'content-type':'text/plain; charset=utf-8','cache-control':'public,max-age=3600'});
+ if(url.pathname==='/sitemap.xml'){
+  const origin=publicOrigin(url);
+  const xml='<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'+SEO_PATHS.map(path=>'  <url><loc>'+escapeHTML(origin+path)+'</loc></url>').join('\n')+'\n</urlset>\n';
+  return publicResponse(req,xml,{'content-type':'application/xml; charset=utf-8','cache-control':'public,max-age=300'});
+ }
+ if(!url.pathname.startsWith('/api/'))return publicResponse(req,'Not found',{'content-type':'text/plain; charset=utf-8','x-robots-tag':'noindex'},404);
  try{
   if(!env.DB)return json({error:'Game storage is not connected.'},503);
   if(req.method!=='POST')return json({error:'POST required'},405);

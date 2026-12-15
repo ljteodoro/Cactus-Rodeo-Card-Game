@@ -1475,3 +1475,9 @@ body:has(#lobby:not([hidden])) header{position:relative;z-index:4}
 .recovery-card h3{margin:0}
 .recovery-card input{font-family:monospace;font-size:14px}
 #showKeyBtn,#signoutBtn{margin-top:8px}
+
+/* Crawlable guide navigation, visible only on the existing lobby. */
+#lobby .lobby-resources{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;margin:0;font-size:13px;font-weight:650;line-height:1.5;color:#f1d2a8}
+#lobby .lobby-resources a{color:inherit;text-decoration:underline;text-underline-offset:3px;text-shadow:0 1px 4px #160d08}
+#lobby .lobby-resources a:hover{color:#fff1d0}
+#lobby .lobby-resources a:focus-visible{outline:2px solid #ffd499;outline-offset:3px}
