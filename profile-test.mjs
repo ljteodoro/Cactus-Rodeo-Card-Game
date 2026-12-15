@@ -138,6 +138,7 @@ for(const path of publicPaths){
 for(const path of publicPaths){
  const html=await (await published.fetch(new Request(primary+path),{})).text();
  assert.match(html,/<script data-measurement-id="G-ZPMBY2RQSW">/);
+ assert.match(html,/GTM-PMQ5F5HJ/);
  assert.doesNotMatch(html,/<script[^>]+src="https:\/\/www.googletagmanager/);
 }
 for(const [url,env] of [[primary+'/',{GA_MEASUREMENT_ID:''}],[primary+'/',{GA_MEASUREMENT_ID:'<script>'}],[primary+'/?room=ABCDE23',gaEnv],[alternate+'/',gaEnv]]){
@@ -154,14 +155,14 @@ console.log('Account API passed: secure cookie identity separation, recovery key
 const {runInNewContext}=await import('node:vm');
 const analyticsScript=await readFile('src/analytics.js','utf8');
 function simulateAnalytics(saved){
- const head=[],body=[],handlers={},values=new Map(saved?[['rodeoAnalyticsConsentV1',saved]]:[]);
+ const head=[],body=[],handlers={},reloads=[],values=new Map(saved?[['rodeoAnalyticsConsentV1',saved]]:[]);
  const buttons=['deny','allow'].map(choice=>({dataset:{choice},addEventListener(type,handler){handlers[choice]=handler}}));
  const element=tag=>({tag,dataset:{},setAttribute(){},querySelectorAll(){return buttons}});
  const window={};
  const document={currentScript:{dataset:{measurementId:'G-TESTABCDE123'}},title:'Cactus Rodeo',referrer:'https://example.com/path?secret=yes',cookie:'',head:{append(e){head.push(e)}},body:{append(e){body.push(e)}},createElement:element,querySelector(){return null}};
  const localStorage={getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)};
- runInNewContext(analyticsScript,{window,document,localStorage,location:{origin:primary,hostname:'cactusrodeogame.com',pathname:'/',search:'?utm_source=reddit&secret=hidden&utm_term=bad%40email.com'},URL,URLSearchParams,Set,Date});
- return {window,head,body,handlers,values};
+ runInNewContext(analyticsScript,{window,document,localStorage,location:{origin:primary,hostname:'cactusrodeogame.com',pathname:'/',search:'?utm_source=reddit&secret=hidden&utm_term=bad%40email.com',reload(){reloads.push(true)}},URL,URLSearchParams,Set,Date});
+ return {window,head,body,handlers,values,reloads};
 }
 const a=simulateAnalytics(null);
 assert.equal(a.head.filter(e=>e.tag==='script').length,0);
@@ -169,7 +170,13 @@ assert.equal(a.body[0].hidden,false);
 a.window.rodeoAnalytics('game_started','bot');
 assert.equal(a.window.dataLayer,undefined);
 a.handlers.allow();
-assert.equal(a.head.filter(e=>e.tag==='script').length,1);
+assert.equal(a.head.filter(e=>e.tag==='script').length,2);
+assert.deepEqual(a.head.filter(e=>e.tag==='script').map(e=>e.src),[
+ 'https://www.googletagmanager.com/gtag/js?id=G-TESTABCDE123',
+ 'https://www.googletagmanager.com/gtm.js?id=GTM-PMQ5F5HJ'
+]);
+assert.equal(a.window.dataLayer.filter(x=>x.event==='gtm.js').length,1);
+a.handlers.allow();assert.equal(a.head.filter(e=>e.tag==='script').length,2);
 assert.equal(a.values.get('rodeoAnalyticsConsentV1'),'allow');
 a.window.rodeoAnalytics('game_started','bot');
 a.window.rodeoAnalytics('game_started','private-room-code');
@@ -182,9 +189,10 @@ assert.doesNotMatch(JSON.stringify(calls),/secret=|hidden|bad%40|private-room-co
 assert.match(JSON.stringify(calls),/utm_source=reddit/);
 a.handlers.deny();
 assert.equal(a.window['ga-disable-G-TESTABCDE123'],true);
+assert.equal(a.reloads.length,1);
 a.window.rodeoAnalytics('round_completed','bot');
 assert.equal(a.window.dataLayer.some(x=>x[1]==='round_completed'),false);
 const denied=simulateAnalytics('deny');assert.equal(denied.head.filter(e=>e.tag==='script').length,0);
-console.log('Analytics browser passed: no load before consent, one page view, safe campaign attribution, allowlisted game events, opt out and remembered refusal.');
+console.log('Analytics browser passed: no GA4 or GTM load before consent, both tags load once, one page view, safe campaign attribution, allowlisted game events, opt out and remembered refusal.');
 
 }

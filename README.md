@@ -90,6 +90,10 @@ Search Console is free, but indexing or ranking is not guaranteed and can take d
 4. Events: `page_view`, `game_started`, `round_completed`, `room_created`, `room_joined`, `invite_shared`. Custom event parameter `game_mode` is one of `bot`, `party`, or `friend`; register it as an event-scoped custom dimension if you want mode breakdowns. No player names, profile IDs, room codes, recovery keys, or cards are passed as custom event parameters. Ad consent is denied and Google Signals/ad personalization disabled in the tag. Optional UTM campaign tags are retained when they contain ordinary URL-safe campaign values.
 
 
+### Google Tag Manager
+
+The production site also loads container `GTM-PMQ5F5HJ` after the visitor grants analytics consent. It shares the consent-aware data layer with the existing direct GA4 integration. Do not add another GA4 configuration/page-view or gameplay tag for the same stream in GTM; that can double-count data. Keep all tags in the container limited to analytics and require appropriate consent. Revoking analytics reloads the page so the container is unloaded; the game's existing session recovery resumes active play. No GTM noscript iframe is used, because it would bypass the opt-in choice.
+
 ## Tests
 
 Run `npm test` with Node 24. This exercises bot and multiplayer mechanics, betting, profile stats, secure recovery keys, cookie-based authentication, forged identity header and cross-origin rejection, and SEO endpoints using SQLite as a D1 test double. The ZIP contains a built copy; GitHub builds the same bundle from source using npm run build. Remote deployments need Cloudflare authorization and a fresh D1 database.

@@ -1,7 +1,8 @@
-// Browser-side GA4 integration. This file is inserted only when the Worker
+// Browser-side GA4 and Google Tag Manager integration. This file is inserted only when the Worker
 // has a valid measurement ID, and never on invitation URLs.
 (function(){
  const id=document.currentScript.dataset.measurementId;
+ const containerId='GTM-PMQ5F5HJ';
  if(!/^G-[A-Z0-9]{4,20}$/.test(id))return;
  const storageKey='rodeoAnalyticsConsentV1';
  const modes=new Set(['bot','party','friend']);
@@ -36,6 +37,11 @@
    const script=document.createElement('script');
    script.async=true;script.src='https://www.googletagmanager.com/gtag/js?id='+encodeURIComponent(id);
    script.referrerPolicy='no-referrer';document.head.append(script);
+   // Initialize the requested GTM container using the same consent-aware dataLayer.
+   window.dataLayer.push({'gtm.start':Date.now(),event:'gtm.js'});
+   const container=document.createElement('script');
+   container.async=true;container.src='https://www.googletagmanager.com/gtm.js?id='+encodeURIComponent(containerId);
+   container.referrerPolicy='no-referrer';document.head.append(container);
   }else gtag('consent','update',consent(true));
   if(!counted){counted=true;gtag('event','page_view',context)}
  }
@@ -57,11 +63,11 @@
  };
  const banner=document.createElement('section');
  banner.id='rodeo-analytics-banner';banner.setAttribute('aria-label','Analytics preferences');banner.hidden=true;
- banner.innerHTML='<strong>Help improve Cactus Rodeo?</strong><p>Optional Google Analytics measures visits and game activity. It uses cookies. No advertising tracking is enabled by Cactus Rodeo. You can decline and still play free. <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener noreferrer">How Google uses data</a>.</p><div><button type="button" data-choice="deny">Decline</button><button type="button" data-choice="allow">Allow analytics</button></div>';
+ banner.innerHTML='<strong>Help improve Cactus Rodeo?</strong><p>Optional Google Analytics and Tag Manager measure visits and game activity. They use cookies. Advertising consent is denied. You can decline and still play free. <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener noreferrer">How Google uses data</a>.</p><div><button type="button" data-choice="deny">Decline</button><button type="button" data-choice="allow">Allow analytics</button></div>';
  const style=document.createElement('style');
  style.textContent='#rodeo-analytics-banner[hidden]{display:none!important}#rodeo-analytics-banner{position:fixed;z-index:9999;bottom:12px;left:12px;width:min(440px,calc(100vw - 24px));padding:14px 17px;border:1px solid #b38c57;border-radius:12px;box-shadow:0 4px 26px #0007;background:#241910;color:#ffe8c0;font:14px/1.45 system-ui,sans-serif}#rodeo-analytics-banner strong{font-size:16px}#rodeo-analytics-banner p{margin:7px 0 11px}#rodeo-analytics-banner a{color:#ffd28a;text-decoration:underline}#rodeo-analytics-banner div{display:flex;gap:8px;flex-wrap:wrap}#rodeo-analytics-banner button{flex:1;min-width:100px;border:1px solid #b38c57;background:#3b2a1b;color:#ffe8c0;padding:8px 10px;border-radius:6px;font:600 13px system-ui,sans-serif;cursor:pointer}#rodeo-analytics-banner button[data-choice=allow]{background:#ffd28a;color:#27160c}.rodeo-analytics-settings{font:inherit;font-size:12px;color:inherit;background:none;border:0;text-decoration:underline;text-underline-offset:2px;cursor:pointer;padding:0 3px}';
  document.head.append(style);document.body.append(banner);
- function choose(value){choice=value;try{localStorage.setItem(storageKey,value)}catch{}banner.hidden=true;if(value==='allow')start();else stop();}
+ function choose(value){choice=value;try{localStorage.setItem(storageKey,value)}catch{}banner.hidden=true;if(value==='allow')start();else{stop();if(loaded)location.reload();}}
  for(const button of banner.querySelectorAll('[data-choice]'))button.addEventListener('click',()=>choose(button.dataset.choice));
  function settings(container){
   if(!container)return;
