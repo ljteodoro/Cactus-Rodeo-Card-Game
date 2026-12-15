@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {DatabaseSync} from 'node:sqlite';
+// Local D1-compatible test double: no real users or production records.
+const sqlite=new DatabaseSync(':memory:');
+for(const file of ['0000_rooms.sql','0001_profiles.sql'])sqlite.exec(await readFile('drizzle/'+file,'utf8'));
+class Statement{
+ constructor(sql,args=[]){this.sql=sql;this.args=args;}
+ bind(...args){return new Statement(this.sql,args)}
+ async first(){return sqlite.prepare(this.sql).get(...this.args)||null}
+ async all(){return {results:sqlite.prepare(this.sql).all(...this.args)}}
+ async run(){const r=sqlite.prepare(this.sql).run(...this.args);return {meta:{changes:Number(r.changes)}}}
+}
+const DB={prepare(sql){return new Statement(sql)},async batch(stmts){sqlite.exec('BEGIN');try{const r=[];for(const s of stmts)r.push(await s.run());sqlite.exec('COMMIT');return r}catch(e){sqlite.exec('ROLLBACK');throw e}}};
+const js=(await readFile('src/core.js','utf8'))+"\nconst PAGE='test';\n"+await readFile('src/server.js','utf8');
+const {default:worker}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+const keys={};
+async function request(route,data={},headers={}){
+ return worker.fetch(new Request('https://test.invalid/api/'+route,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(data)}),{DB});
+}
+async function api(route,data={},id=null,status=200){
+ const headers={};if(keys[id])headers.cookie='__Host-rodeo='+keys[id];
+ const r=await request(route,data,headers),d=await r.json();assert.equal(r.status,status,JSON.stringify(d));return d;
+}
+async function create(id,nickname){
+ const r=await request('auth-create',{nickname});assert.equal(r.status,200);const d=await r.json();keys[id]=d.key;
+ assert.match(d.key,/^[0-9a-f]{48}$/);assert.match(r.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Strict/);
+ const dbRow=sqlite.prepare('SELECT id FROM profiles WHERE nickname=?').get(nickname);
+ assert.notEqual(dbRow.id,d.key);assert.match(dbRow.id,/^[0-9a-f]{64}$/);
+ return d.profile;
+}
+assert.equal((await (await request('profile',{}, {'oai-authenticated-user-id':'forged','oai-authenticated-user-email':'fake@example.test'})).json()).profile,null);
+assert.equal((await request('auth-create',{nickname:'attacker'},{origin:'https://malicious.example'})).status,403);
+assert.equal((await request('auth-login',{key:'f'.repeat(48)})).status,401);
+assert.equal((await (await request('profile',{}, {cookie:'__Host-rodeo='+'f'.repeat(48)})).json()).profile,null);
+assert.equal((await api('profile')).profile,null);
+const a=await create('a','Cowgirl');
+assert.equal(a.nickname,'Cowgirl');assert.equal(a.balance,100);
+assert.equal((await create('b','Cowboy')).balance,100);
+await create('other','Other');
+assert.equal((await api('auth-key',{},'a')).key,keys.a);
+const restored=await request('auth-login',{key:keys.a});assert.equal(restored.status,200);assert.equal((await restored.json()).profile.nickname,'Cowgirl');assert.match(restored.headers.get('set-cookie'),/HttpOnly/);
+const logout=await request('auth-logout',{}, {cookie:'__Host-rodeo='+keys.a});assert.match(logout.headers.get('set-cookie'),/Max-Age=0/);
+assert.equal((await api('profile-name',{nickname:'Rodeo Ace'},'a')).profile.nickname,'Rodeo Ace');
+assert.equal((await api('profile',{},'b')).profile.nickname,'Cowboy');
+let d=await api('create',{mode:'friend',bettingEnabled:true},'a'),g=d.game,c=g.code,at=d.token;
+assert.equal(g.players[0].name,'Rodeo Ace');assert.equal(g.phase,'betting');
+await api('create',{mode:'bot'},'a',400);
+assert.equal((await api('resume',{},'a')).game.code,c);
+await api('state',{code:c,token:at},null,403);
+await api('state',{code:c,token:at},'other',403);
+const join=await api('join',{code:c},'b'),bt=join.token;g=join.game;
+assert.equal(g.players[1].name,'Cowboy');assert.deepEqual(g.chips,[90,90]);
+async function move(id,token,action){g=(await api('move',{code:c,token,version:g.version,action},id)).game;return g}
+await move('a',at,{type:'bet',action:'raise',amount:10});
+await move('b',bt,{type:'bet',action:'fold'});
+assert.equal(g.status,'finished');assert.deepEqual(g.winners,[0]);assert.deepEqual(g.chips,[110,90]);
+for(let i=0;i<3;i++)await api('state',{code:c,token:at},'a');
+let pa=(await api('profile',{},'a')).profile,pb=(await api('profile',{},'b')).profile;
+assert.deepEqual([pa.wins,pa.losses,pa.streak,pa.best_streak,pa.balance],[1,0,1,1,110]);assert.deepEqual([pb.wins,pb.losses,pb.streak,pb.balance],[0,1,0,90]);
+await move('a',at,{type:'rematch'});await move('b',bt,{type:'rematch'});assert.equal(g.round,2);assert.equal(g.turn,1);assert.equal(g.phase,'betting');
+await move('b',bt,{type:'bet',action:'check'});await move('a',at,{type:'bet',action:'raise',amount:10});await move('b',bt,{type:'bet',action:'fold'});
+pa=(await api('profile',{},'a')).profile;pb=(await api('profile',{},'b')).profile;
+assert.deepEqual([pa.wins,pa.losses,pa.streak,pa.best_streak,pa.balance,pa.history.length],[2,0,2,2,120,2]);assert.deepEqual([pb.losses,pb.streak,pb.balance],[2,0,80]);assert.equal(g.players[0].bestStreak,2);assert.equal(g.players[0].registered,true);
+await api('leave',{code:c,token:at},'a');assert.equal((await api('profile',{},'a')).profile.active_room,null);assert.equal((await api('profile',{},'b')).profile.active_room,null);
+d=await api('create',{mode:'bot',bettingEnabled:true},'a');assert.equal(d.game.chips[0],110);assert.equal(d.game.players[0].bestStreak,2);
+await api('leave',{code:d.game.code,token:d.token},'a');pa=(await api('profile',{},'a')).profile;assert.equal(pa.losses,1);assert.equal(pa.streak,0);assert.equal(pa.best_streak,2);assert.equal(pa.balance,110);
+assert.equal(pa.active_room,null);
+const guest=await api('create',{mode:'bot',bettingEnabled:true,name:'Guest'});assert.equal(guest.game.chips[0],90);assert.equal(guest.game.players[0].registered,false);
+assert.equal((await api('profile')).profile,null);
+const stale=await api('state',{code:guest.game.code,token:guest.token,knownVersion:guest.game.version});assert.equal(stale.unchanged,true);
+const built=await readFile('dist/server/index.js','utf8');
+const published=(await import('data:text/javascript;base64,'+Buffer.from(built).toString('base64'))).default;
+const home=await published.fetch(new Request('https://rodeo.example/'),{DB,GOOGLE_SITE_VERIFICATION:'SampleGoogleToken123'});
+const html=await home.text();assert.match(html,/https:\/\/rodeo.example\//);assert.match(html,/name="google-site-verification" content="SampleGoogleToken123"/);
+assert.doesNotMatch(html,/signin-with-chatgpt|signout-with-chatgpt/);
+assert.equal(home.headers.get('x-robots-tag'),'index, follow');
+const invite=await published.fetch(new Request('https://rodeo.example/?room=ABCDE23'),{DB});assert.equal(invite.headers.get('x-robots-tag'),'noindex, nofollow');
+assert.match(await (await published.fetch(new Request('https://rodeo.example/robots.txt'),{DB})).text(),/Disallow: \/api\//);
+assert.match(await (await published.fetch(new Request('https://rodeo.example/sitemap.xml'),{DB})).text(),/https:\/\/rodeo.example\//);
+console.log('Account API passed: secure cookie identity separation, recovery key sign-in, cross-origin and forged-header rejection, profile naming, active-game lock, resume, durable balance, two-win star, exact-once stats, leave, guest play.');

@@ -1,0 +1,171 @@
+function json(data,status=200,headers={}){return new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff',...headers}})}
+const KEY_PATTERN=/^[0-9a-f]{48}$/;
+const SESSION_COOKIE='__Host-rodeo';
+function tokenFrom(req){const token=(req.headers.get('cookie')||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(SESSION_COOKIE+'='))?.slice(SESSION_COOKIE.length+1)||'';return KEY_PATTERN.test(token)?token:null;}
+async function keyId(key){const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key));return Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');}
+function sessionCookie(key){return SESSION_COOKIE+'='+key+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+(key?31536000:0);}
+function escapeHTML(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function originPage(url,env){const home=escapeHTML(url.origin+'/');const verification=String(env.GOOGLE_SITE_VERIFICATION||'');
+ return PAGE.replaceAll('__PUBLIC_HOME__',home).replace('<!--GOOGLE_VERIFICATION-->',/^[A-Za-z0-9_-]{10,200}$/.test(verification)?'<meta name="google-site-verification" content="'+verification+'">':'');}
+
+function cleanName(n){return String(n||'Player').trim().slice(0,22)||'Player'}
+async function identity(req,db){const token=tokenFrom(req);if(!token)return null;const id=await keyId(token);return (await db.prepare('SELECT id FROM profiles WHERE id=?').bind(id).first())?.id||null;}
+function playerIndex(s,id,token){return s.players.findIndex(p=>p.accountId?!!id&&p.accountId===id:!!p.token&&p.token!=='BOT'&&p.token===token)}
+async function account(db,id,nickname){
+ if(!id)return null;
+ await db.prepare('INSERT OR IGNORE INTO profiles (id,nickname,created_at,updated_at) VALUES (?,?,?,?)').bind(id,cleanName(nickname),Date.now(),Date.now()).run();
+ return await db.prepare('SELECT * FROM profiles WHERE id=?').bind(id).first();
+}
+async function reserve(db,id,c,nickname){
+ const p=await account(db,id,nickname);if(!p)return null;
+ if(p.active_room&&p.active_room!==c)fail('You already have a table. Open your profile to resume or leave it.');
+ const result=await db.prepare('UPDATE profiles SET active_room=?,updated_at=? WHERE id=? AND (active_room IS NULL OR active_room=?)').bind(c,Date.now(),id,c).run();
+ if(result.meta.changes!==1)fail('You already have a table. Open your profile to resume or leave it.');
+ return p;
+}
+async function release(db,id,c){if(id)await db.prepare('UPDATE profiles SET active_room=NULL,updated_at=? WHERE id=? AND active_room=?').bind(Date.now(),id,c).run()}
+function roundWinners(s){if(s.winners)return s.winners;if(s.bet?.winners?.length)return s.bet.winners;const low=Math.min(...s.score);return s.score.map((v,i)=>v===low?i:-1).filter(i=>i>=0)}
+async function settle(db,c,s){
+ if(s.status!=='finished')return;
+ const w=roundWinners(s),stmts=[];
+ for(let i=0;i<s.players.length;i++){
+  const p=s.players[i];if(!p.accountId)continue;
+  // A unique result key plus a SQL trigger makes stats and balances exactly-once.
+  const result=w.includes(i)?w.length===1?'win':'tie':'loss',payout=s.bet?.payouts[i]||0,wager=s.bet?ANTE+(s.bet.contributed[i]||0):0,balance=s.chips?.[i]??BUY_IN;
+  stmts.push(db.prepare('INSERT OR IGNORE INTO profile_rounds (account_id,room_code,round_no,mode,result,score,balance,payout,wager,net,completed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)').bind(p.accountId,c,s.round,s.mode,result,s.score[i],balance,payout,wager,payout-wager,Date.now()));
+ }
+ if(stmts.length)await db.batch(stmts);
+}
+async function save(db,row,s){
+ const res=await db.prepare('UPDATE rooms SET state=?, version=version+1, updated_at=? WHERE code=? AND version=?').bind(JSON.stringify(s),Date.now(),row.code,row.version).run();
+ if(res.meta.changes!==1)return false;
+ await settle(db,row.code,s);
+ if(s.closed)await Promise.all(s.players.map(p=>release(db,p.accountId,row.code)));
+ return true;
+}
+async function publicGame(db,s,p,c,version){
+ const v=view(s,p,c,version);
+ await Promise.all(s.players.map(async(x,i)=>{
+  if(!x.accountId)return;
+  const r=await db.prepare('SELECT best_streak FROM profiles WHERE id=?').bind(x.accountId).first();v.players[i].bestStreak=r?.best_streak||0;
+ }));
+ return v;
+}
+async function profileView(db,id,nickname){
+ let p=await account(db,id,nickname);if(!p)return null;
+ let active=p.active_room,liveBalance=p.balance,activeStatus=null;
+ if(active){
+  const row=await db.prepare('SELECT state FROM rooms WHERE code=?').bind(active).first();
+  if(row){
+   const s=upgrade(JSON.parse(row.state));const i=s.players.findIndex(x=>x.accountId===id);
+   if(i>=0){await settle(db,active,s);if(s.closed){await release(db,id,active);active=null;}else{activeStatus=s.status;if(s.status==='playing'&&s.bettingEnabled)liveBalance=s.chips[i];}}
+   else if(Date.now()-p.updated_at>30000){await release(db,id,active);active=null;}
+  }else if(Date.now()-p.updated_at>30000){await release(db,id,active);active=null;}
+  p=await account(db,id,nickname);if(!active||activeStatus!=='playing')liveBalance=p.balance;
+ }
+ const rows=await db.prepare('SELECT mode,result,score,payout,wager,net,completed_at FROM profile_rounds WHERE account_id=? ORDER BY completed_at DESC LIMIT 12').bind(id).all();
+ return {nickname:p.nickname,balance:liveBalance,wins:p.wins,losses:p.losses,ties:p.ties,streak:p.streak,best_streak:p.best_streak,biggest_pot:p.biggest_pot,highest_balance:p.highest_balance,total_wagered:p.total_wagered,active_room:active,active_status:activeStatus,history:rows.results||[]};
+}
+function attachFriend(s,p,token,profile){
+ s.players[1]={name:profile?.nickname||cleanName(p.name),token,...(profile?{accountId:profile.id,bestStreak:profile.best_streak||0}:{})};
+ if(profile){let stack=profile.balance;if(s.bettingEnabled){if(stack<ANTE){stack=BUY_IN;log(s,profile.nickname+' received a free $100 play-money refill.')}stack-=ANTE;}s.chips[1]=stack;}
+}
+export default {async fetch(req,env){
+ const url=new URL(req.url);
+ if(url.pathname==='/')return new Response(originPage(url,env),{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-cache','referrer-policy':'strict-origin-when-cross-origin','x-content-type-options':'nosniff','x-robots-tag':url.searchParams.has('room')?'noindex, nofollow':'index, follow'}});
+ if(url.pathname==='/robots.txt')return new Response('User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: '+url.origin+'/sitemap.xml\n',{headers:{'content-type':'text/plain; charset=utf-8','cache-control':'public,max-age=3600'}});
+ if(url.pathname==='/sitemap.xml')return new Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+escapeHTML(url.origin+'/')+'</loc></url></urlset>',{headers:{'content-type':'application/xml; charset=utf-8','cache-control':'public,max-age=3600'}});
+ if(!url.pathname.startsWith('/api/'))return new Response('Not found',{status:404});
+ try{
+  if(!env.DB)return json({error:'Game storage is not connected.'},503);
+  if(req.method!=='POST')return json({error:'POST required'},405);
+  // External hosting: never trust platform identity headers from public requests.
+  if(req.headers.get('origin')&&req.headers.get('origin')!==url.origin)return json({error:'Cross-origin request rejected.'},403);
+  if(!req.headers.get('content-type')?.toLowerCase().startsWith('application/json'))return json({error:'JSON required'},415);
+  const b=await req.json(),db=env.DB,route=url.pathname.slice(5),id=await identity(req,db);
+  if(route==='auth-create'){
+   if(id)return json({error:'You already have a signed-in profile.'},409);
+   const key=secret(),newId=await keyId(key);
+   const profile=await profileView(db,newId,b.nickname);
+   return json({key,profile},200,{'set-cookie':sessionCookie(key)});
+  }
+  if(route==='auth-login'){
+   if(id)return json({error:'Sign out before restoring a different profile.'},409);
+   const key=String(b.key||'').trim().toLowerCase();
+   if(!KEY_PATTERN.test(key))return json({error:'Enter your 48-character profile key.'},400);
+   const found=await keyId(key);
+   if(!(await db.prepare('SELECT id FROM profiles WHERE id=?').bind(found).first()))return json({error:'Profile key not found.'},401);
+   return json({profile:await profileView(db,found)},200,{'set-cookie':sessionCookie(key)});
+  }
+  if(route==='auth-key'){
+   if(!id)return json({error:'Sign in to view your profile key.'},401);
+   return json({key:tokenFrom(req)});
+  }
+  if(route==='auth-logout')return json({ok:true},200,{'set-cookie':sessionCookie('')});
+  if(route==='profile')return json({profile:await profileView(db,id,b.nickname)});
+  if(route==='profile-name'){
+   if(!id)return json({error:'Sign in to update your profile.'},401);
+   await account(db,id,b.nickname);
+   await db.prepare('UPDATE profiles SET nickname=? WHERE id=?').bind(cleanName(b.nickname),id).run();
+   return json({profile:await profileView(db,id)});
+  }
+  if(route==='resume'){
+   if(!id)return json({error:'Sign in to resume your game.'},401);
+   const profile=await profileView(db,id,b.nickname);
+   if(!profile.active_room)return json({error:'No active table.'},404);
+   const row=await db.prepare('SELECT code,state,version FROM rooms WHERE code=?').bind(profile.active_room).first();
+   if(!row)return json({error:'Your table is not ready. Try again shortly.'},409);
+   const s=upgrade(JSON.parse(row.state)),p=s.players.findIndex(x=>x.accountId===id);
+   if(p<0||s.closed)return json({error:'This table is unavailable.'},409);
+   return json({token:s.players[p].token,game:await publicGame(db,s,p,row.code,row.version)});
+  }
+  if(route==='create'){
+   const c=code(),token=secret();let prof=null,created=false;
+   try{
+    prof=await reserve(db,id,c,b.name);
+    const s=game(b.mode==='party'?'party':b.mode==='bot'?'bot':'friend',prof?.nickname||cleanName(b.name),token,b.difficulty==='easy'?'easy':'smart',b.bettingEnabled===true,prof);
+    await db.prepare('INSERT INTO rooms (code,state,version,created_at,updated_at) VALUES (?,?,0,?,?)').bind(c,JSON.stringify(s),Date.now(),Date.now()).run();created=true;
+    return json({token,game:await publicGame(db,s,0,c,0)});
+   }catch(e){if(prof&&!created)await release(db,id,c);throw e;}
+  }
+  const c=String(b.code||'').toUpperCase();if(!/^[A-Z2-9]{7}$/.test(c))return json({error:'Enter a valid 7-character room code.'},400);
+  for(let attempt=0;attempt<3;attempt++){
+   const row=await db.prepare('SELECT code,state,version FROM rooms WHERE code=?').bind(c).first();
+   if(!row)return json({error:'Room not found. Check the room code.'},404);
+   const s=upgrade(JSON.parse(row.state)),p=playerIndex(s,id,b.token);
+   if(route==='join'){
+    if(p>=0)return json({token:s.players[p].token,game:await publicGame(db,s,p,c,row.version)});
+    if(s.closed||s.mode!=='friend'||s.status!=='waiting'||s.players[1].token)return json({error:'This room is already full or closed.'},409);
+    const token=secret(),prof=await reserve(db,id,c,b.name);
+    attachFriend(s,b,token,prof);s.status='playing';log(s,s.players[1].name+' joined the table.');let joined=false;
+    try{
+     if(await save(db,row,s)){joined=true;return json({token,game:await publicGame(db,s,1,c,row.version+1)})}
+     if(prof){const now=await db.prepare('SELECT state FROM rooms WHERE code=?').bind(c).first();const state=JSON.parse(now?.state||'{}');if(!state.players?.some(x=>x.accountId===id))await release(db,id,c);}
+    }catch(e){if(prof&&!joined)await release(db,id,c);throw e;}
+    continue;
+   }
+   if(p<0)return json({error:'Your room session expired. If this is an account game, sign back in.'},403);
+   // A completed result is persisted before any rematch, even if a previous request stopped after saving.
+   if(s.status==='finished')await settle(db,c,s);
+   if(route==='leave'){
+    if(s.closed){await Promise.all(s.players.map(x=>release(db,x.accountId,c)));return json({ok:true});}
+    closeTable(s,p);
+    if(await save(db,row,s))return json({ok:true});continue;
+   }
+   if(route==='state'){
+    if(!s.closed&&solo(s)&&s.status==='playing'&&s.turn!==0&&Date.now()>=(s.nextBotAt||0)){
+     botTurn(s);if(await save(db,row,s))return json({game:await publicGame(db,s,p,c,row.version+1)});continue;
+    }
+    if(b.knownVersion===row.version)return json({unchanged:true});
+    return json({game:await publicGame(db,s,p,c,row.version)});
+   }
+   if(route!=='move')return json({error:'Unknown endpoint.'},404);
+   if(s.closed)return json({error:'This table is closed.',game:await publicGame(db,s,p,c,row.version)},409);
+   if(b.version!==row.version)return json({error:'The table changed. Try again.',game:await publicGame(db,s,p,c,row.version)},409);
+   act(s,p,b.action||{});
+   if(s.mode==='bot'&&s.status==='playing'){if(b.action.type!=='draw')botMatch(s);botTurn(s)}
+   if(await save(db,row,s))return json({game:await publicGame(db,s,p,c,row.version+1)});
+  }
+  return json({error:'The table is busy. Try again.'},409);
+ }catch(e){return json({error:e instanceof Error?e.message:'Something went wrong.'},400)}
+}};

@@ -1,0 +1,11 @@
+{
+  "name": "cactus-rodeo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test.mjs && node build.mjs && node profile-test.mjs",
+    "deploy:free": "node scripts/deploy-free.mjs",
+    "deploy": "npx --yes wrangler@4 deploy && npx --yes wrangler@4 d1 migrations apply DB --remote"
+  }
+}

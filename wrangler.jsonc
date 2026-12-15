@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cactus-rodeo",
+  "main": "dist/server/index.js",
+  "compatibility_date": "2025-06-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  // Wrangler 4.45+ provisions this D1 database when no ID is supplied.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cactus-rodeo-db",
+      "migrations_dir": "drizzle"
+    }
+  ]
+}
