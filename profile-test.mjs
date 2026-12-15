@@ -75,6 +75,13 @@ const home=await published.fetch(new Request('https://rodeo.example/'),{DB,GOOGL
 const html=await home.text();assert.match(html,/https:\/\/rodeo.example\//);assert.match(html,/name="google-site-verification" content="SampleGoogleToken123"/);
 assert.doesNotMatch(html,/signin-with-chatgpt|signout-with-chatgpt/);
 assert.equal(home.headers.get('x-robots-tag'),'index, follow');
+assert.match(html, /rel="icon" type="image\/png" sizes="96x96" href="\/favicon\.png\?v=1"/);
+for(const [path,mime,magic] of [['favicon.png?v=1','image/png',[137,80,78,71]],['favicon.ico','image/x-icon',[0,0,1,0]]]){
+ const icon=await published.fetch(new Request('https://rodeo.example/'+path),{});
+ assert.equal(icon.status,200);assert.equal(icon.headers.get('content-type'),mime);
+ assert.deepEqual(Array.from(new Uint8Array(await icon.arrayBuffer()).slice(0,4)),magic);
+}
+
 const invite=await published.fetch(new Request('https://rodeo.example/?room=ABCDE23'),{DB});assert.equal(invite.headers.get('x-robots-tag'),'noindex, nofollow');
 assert.match(await (await published.fetch(new Request('https://rodeo.example/robots.txt'),{DB})).text(),/Disallow: \/api\//);
 assert.match(await (await published.fetch(new Request('https://rodeo.example/sitemap.xml'),{DB})).text(),/https:\/\/rodeo.example\//);

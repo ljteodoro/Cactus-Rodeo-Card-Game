@@ -72,6 +72,10 @@ function attachFriend(s,p,token,profile){
 }
 export default {async fetch(req,env){
  const url=new URL(req.url);
+ if(url.pathname==='/favicon.png'||url.pathname==='/favicon.ico'){
+  const png=url.pathname.endsWith('.png'),ext=png?'png':'ico';
+  return new Response(req.method==='HEAD'?null:Uint8Array.from(atob(FAVICONS[ext]),c=>c.charCodeAt(0)),{headers:{'content-type':png?'image/png':'image/x-icon','cache-control':'public, max-age=86400','x-content-type-options':'nosniff'}});
+ }
  if(url.pathname==='/')return new Response(originPage(url,env),{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-cache','referrer-policy':'strict-origin-when-cross-origin','x-content-type-options':'nosniff','x-robots-tag':url.searchParams.has('room')?'noindex, nofollow':'index, follow'}});
  if(url.pathname==='/robots.txt')return new Response('User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: '+url.origin+'/sitemap.xml\n',{headers:{'content-type':'text/plain; charset=utf-8','cache-control':'public,max-age=3600'}});
  if(url.pathname==='/sitemap.xml')return new Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+escapeHTML(url.origin+'/')+'</loc></url></urlset>',{headers:{'content-type':'application/xml; charset=utf-8','cache-control':'public,max-age=3600'}});
