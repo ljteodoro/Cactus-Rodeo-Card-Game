@@ -15,7 +15,8 @@ function originPage(url,env){
  return page;
 }
 function analyticsPage(body,url,env){
- const id=String(env.GA_MEASUREMENT_ID||'').trim();
+ // The public GA4 ID is safe to embed; an explicit env override can change or disable it.
+ const id=String(env.GA_MEASUREMENT_ID??'G-ZPMBY2RQSW').trim();
  if(!/^G-[A-Z0-9]{4,20}$/.test(id)||url.searchParams.has('room'))return body;
  // Track the production custom domain only, not preview or test deployments.
  if(url.hostname!=='cactusrodeogame.com'&&url.hostname!=='www.cactusrodeogame.com')return body;

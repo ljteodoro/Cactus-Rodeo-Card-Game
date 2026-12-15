@@ -135,7 +135,12 @@ for(const path of publicPaths){
  assert.match(html,/analytics_storage/);
  assert.match(html,/rodeoAnalyticsConsentV1/);
 }
-for(const [url,env] of [[primary+'/',{}],[primary+'/',{GA_MEASUREMENT_ID:'<script>'}],[primary+'/?room=ABCDE23',gaEnv],[alternate+'/',gaEnv]]){
+for(const path of publicPaths){
+ const html=await (await published.fetch(new Request(primary+path),{})).text();
+ assert.match(html,/<script data-measurement-id="G-ZPMBY2RQSW">/);
+ assert.doesNotMatch(html,/<script[^>]+src="https:\/\/www.googletagmanager/);
+}
+for(const [url,env] of [[primary+'/',{GA_MEASUREMENT_ID:''}],[primary+'/',{GA_MEASUREMENT_ID:'<script>'}],[primary+'/?room=ABCDE23',gaEnv],[alternate+'/',gaEnv]]){
  const html=await (await published.fetch(new Request(url),env)).text();
  assert.doesNotMatch(html,/<script data-measurement-id=/);
 }
