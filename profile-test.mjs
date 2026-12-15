@@ -88,7 +88,7 @@ assert.match(await (await published.fetch(new Request('https://rodeo.example/sit
 // Verify the actual canonical public sitemap and SEO pages, not private rooms.
 const primary='https://cactusrodeogame.com';
 const alternate='https://cactus-rodeo-card-game.ljteodoro.workers.dev';
-const publicPaths=['/','/how-to-play','/strategy'];
+const publicPaths=['/','/how-to-play','/strategy','/about'];
 const publicSitemap=await published.fetch(new Request(primary+'/sitemap.xml'),{});
 assert.equal(publicSitemap.status,200);assert.match(publicSitemap.headers.get('content-type'),/application\/xml/);
 const xml=await publicSitemap.text();
@@ -104,7 +104,7 @@ for(const path of publicPaths){
  const html=await response.text();
  assert.ok(html.includes('<link rel="canonical" href="'+primary+path+'">'));
  assert.ok(html.includes('<meta name="description"'));
- assert.ok(html.includes('href="/how-to-play"')&&html.includes('href="/strategy"'));
+ assert.ok(html.includes('href="/how-to-play"')&&html.includes('href="/strategy"')&&html.includes('href="/about"'));
  assert.ok(html.includes('content="'+primary+'/share-image.jpg"'));
  assert.doesNotMatch(html,/__PUBLIC_(HOME|ORIGIN)__|__SEO_SCHEMA__|__ROBOTS__/);
  titles.add(html.match(/<title>(.*?)<\/title>/)[1]);
@@ -115,6 +115,13 @@ for(const path of publicPaths){
  assert.equal(head.status,200);assert.equal(await head.text(),'');
 }
 assert.equal(titles.size,publicPaths.length);
+const aboutHTML=await (await published.fetch(new Request(primary+'/about'),{})).text();
+assert.match(aboutHTML,/<h1>What is Cactus Rodeo\?<\/h1>/);
+assert.match(aboutHTML,/<h2>How do I play Cactus online with a friend\?<\/h2>/);
+const aboutSchema=JSON.parse(aboutHTML.match(/<script type="application\/ld\+json">(.*?)<\/script>/)[1]);
+assert.equal(aboutSchema['@type'],'AboutPage');
+assert.equal(aboutSchema.mainEntity['@type'],'VideoGame');
+assert.deepEqual(aboutSchema.mainEntity.playMode,['SinglePlayer','MultiPlayer']);
 const otherSitemap=await (await published.fetch(new Request(alternate+'/sitemap.xml'),{})).text();
 assert.equal(otherSitemap,xml);
 assert.match(await invite.text(),/<meta name="robots" content="noindex, nofollow">/);
@@ -146,7 +153,7 @@ for(const [url,env] of [[primary+'/',{GA_MEASUREMENT_ID:''}],[primary+'/',{GA_ME
  assert.doesNotMatch(html,/<script data-measurement-id=/);
 }
 console.log('Analytics routes passed: production-only, optional valid ID, no invite tracking, no eager Google script.');
-console.log('SEO passed: three canonical crawlable public pages, sitemap, robots, unique metadata, structured data, alternate hostname, private-room noindex, and share image.');
+console.log('SEO passed: four canonical crawlable public pages, sitemap, robots, unique metadata, structured data, alternate hostname, private-room noindex, and share image.');
 console.log('Account API passed: secure cookie identity separation, recovery key sign-in, cross-origin and forged-header rejection, profile naming, active-game lock, resume, durable balance, two-win star, exact-once stats, leave, guest play.');
 
 {
