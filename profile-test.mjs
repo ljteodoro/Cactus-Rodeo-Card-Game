@@ -134,6 +134,37 @@ assert.equal(apiPage.headers.get('x-robots-tag'),'noindex, nofollow');
 const preview=await published.fetch(new Request(primary+'/share-image.jpg'),{});
 assert.equal(preview.status,200);assert.equal(preview.headers.get('content-type'),'image/jpeg');
 assert.deepEqual(Array.from(new Uint8Array(await preview.arrayBuffer()).slice(0,3)),[255,216,255]);
+// Regression guard: the first mobile response must not contain heavyweight
+// inline artwork, and all hashed static assets must be served with cache headers.
+const mobileHTML=await (await published.fetch(new Request(primary+'/'),{})).text();
+const {gzipSync}=await import('node:zlib');
+assert.ok(gzipSync(mobileHTML).length<60_000,'Homepage should stay below 60 KB compressed');
+assert.doesNotMatch(mobileHTML,/data:image\/webp;base64/);
+const assetPaths=[...new Set(mobileHTML.match(/\/assets\/[a-f0-9]{12}\/[\w.-]+/g))];
+assert.equal(assetPaths.length,19);
+assert.match(mobileHTML,/<script defer src="\/assets\/[a-f0-9]{12}\/client\.js"><\/script>/);
+assert.match(mobileHTML,/<button type="button" class="rodeo-analytics-settings">Analytics settings<\/button>/);
+const byName=new Map();
+for(const path of assetPaths){
+ const r=await published.fetch(new Request(primary+path),{});
+ assert.equal(r.status,200);
+ assert.equal(r.headers.get('cache-control'),'public, max-age=31536000, immutable');
+ const bytes=new Uint8Array(await r.arrayBuffer());byName.set(path.split('/').at(-1),bytes.length);
+ if(path.endsWith('.webp')){
+  assert.equal(r.headers.get('content-type'),'image/webp');
+  assert.equal(Buffer.from(bytes.subarray(0,4)).toString(),'RIFF');
+ }else assert.match(r.headers.get('content-type'),/javascript/);
+ const headResponse=await published.fetch(new Request(primary+path,{method:'HEAD'}),{});
+ assert.equal(headResponse.status,200);assert.equal(await headResponse.text(),'');
+}
+for(const name of ['saloon-hero','saloon-sky','rodeo-card-back','hat','horseshoe','cactus']){
+ assert.ok(byName.get(name+'-mobile.webp')<byName.get(name+'.webp')*.35);
+}
+const missingAsset=await published.fetch(new Request(primary+'/assets/000000000000/unknown.webp'),{});
+assert.equal(missingAsset.status,404);
+const mobileArt=['saloon-hero-mobile.webp','saloon-sky-mobile.webp','rodeo-card-back-mobile.webp','hat-mobile.webp','horseshoe-mobile.webp','cactus-mobile.webp'].reduce((total,name)=>total+byName.get(name),0);
+assert.ok(mobileArt<110_000);
+console.log('Mobile performance passed: compressed HTML below 60 KB, six smaller mobile assets, deferred script, fixed analytics link, hashed cacheable asset routes.');
 const gaEnv={GA_MEASUREMENT_ID:'G-TESTABCDE123'};
 for(const path of publicPaths){
  const html=await (await published.fetch(new Request(primary+path),gaEnv)).text();

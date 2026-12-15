@@ -20,7 +20,9 @@ function analyticsPage(body,url,env){
  if(!/^G-[A-Z0-9]{4,20}$/.test(id)||url.searchParams.has('room'))return body;
  // Track the production custom domain only, not preview or test deployments.
  if(url.hostname!=='cactusrodeogame.com'&&url.hostname!=='www.cactusrodeogame.com')return body;
- return body.replace('</body>',()=>'<script data-measurement-id="'+id+'">'+ANALYTICS_JS+'</script></body>');
+ return body.replace('<!--ANALYTICS_SETTINGS-->','<button type="button" class="rodeo-analytics-settings">Analytics settings</button>')
+  .replace('</head>','<style>.rodeo-analytics-settings{font:inherit;font-size:12px;color:inherit;background:none;border:0;text-decoration:underline;text-underline-offset:2px;cursor:pointer;padding:0 3px;line-height:1.5}</style></head>')
+  .replace('</body>',()=>'<script data-measurement-id="'+id+'">'+ANALYTICS_JS+'</script></body>');
 }
 function publicResponse(req,body,headers,status=200){return new Response(req.method==='HEAD'?null:body,{status,headers:{'x-content-type-options':'nosniff',...headers}})}
 function htmlResponse(req,body,privatePage=false){return publicResponse(req,body,{'content-type':'text/html; charset=utf-8','cache-control':'no-cache','referrer-policy':'strict-origin-when-cross-origin','x-robots-tag':privatePage?'noindex, nofollow':'index, follow'})}
@@ -89,6 +91,13 @@ function attachFriend(s,p,token,profile){
 }
 export default {async fetch(req,env){
  const url=new URL(req.url);
+ if(url.pathname.startsWith('/assets/')){
+  const file=Object.hasOwn(STATIC_FILES,url.pathname)?STATIC_FILES[url.pathname]:null;
+  if(!file)return publicResponse(req,'Not found',{'content-type':'text/plain; charset=utf-8','x-robots-tag':'noindex'},404);
+  if(req.method!=='GET'&&req.method!=='HEAD')return new Response(null,{status:405,headers:{allow:'GET, HEAD'}});
+  const headers={'content-type':file.type,'cache-control':'public, max-age=31536000, immutable'};
+  return publicResponse(req,req.method==='HEAD'?null:Uint8Array.from(atob(file.data),c=>c.charCodeAt(0)),headers);
+ }
  if(url.pathname==='/favicon.png'||url.pathname==='/favicon.ico'){
   const png=url.pathname.endsWith('.png'),ext=png?'png':'ico';
   return new Response(req.method==='HEAD'?null:Uint8Array.from(atob(FAVICONS[ext]),c=>c.charCodeAt(0)),{headers:{'content-type':png?'image/png':'image/x-icon','cache-control':'public, max-age=86400','x-content-type-options':'nosniff'}});

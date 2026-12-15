@@ -1361,12 +1361,12 @@ body:has(#lobby:not([hidden])) header{position:relative;z-index:4}
 .sky-window-bl{clip-path:polygon(93.9% 17.85%,96.45% 17.6%,96.45% 22.75%,95.9% 22.45%,95.55% 22.2%,95% 22.55%,94.5% 23%,93.9% 23.5%)}
 .sky-window-br{clip-path:polygon(97.03% 17.45%,100% 17.2%,100% 22.85%,99.55% 22.65%,99.15% 22.8%,99.15% 21.8%,98.95% 21.25%,98.65% 21.8%,98.65% 22.9%,98.35% 23.4%,98.15% 23.35%,98.15% 19.05%,97.95% 18.65%,97.65% 18.55%,97.55% 18.9%,97.55% 22.7%,97.03% 22.8%)}
 .scene-cloud-slide{
- position:absolute;left:55%;top:5%;width:45%;height:22%;
- background:var(--saloon-sky) left center / 120% 100% no-repeat;
+ position:absolute;left:55%;top:5%;width:54%;height:22%;
+ background:var(--saloon-sky) left center / 100% 100% no-repeat;
  animation:rodeoSkyDrift 17s ease-in-out infinite alternate;
- will-change:background-position;
+ will-change:transform;
 }
-@keyframes rodeoSkyDrift{from{background-position:0% center}to{background-position:100% center}}
+@keyframes rodeoSkyDrift{from{transform:translateX(0)}to{transform:translateX(-16.6667%)}}
 .scene-sun{
  position:absolute;left:80.3%;top:20.1%;width:7%;height:12.4%;transform:translate(-50%,-50%);
  background:radial-gradient(circle,#fff9c6 0%,#fff2ad 18%,#ffefadca 25%,#ffd67648 44%,transparent 70%);
@@ -1481,3 +1481,42 @@ body:has(#lobby:not([hidden])) header{position:relative;z-index:4}
 #lobby .lobby-resources a{color:inherit;text-decoration:underline;text-underline-offset:3px;text-shadow:0 1px 4px #160d08}
 #lobby .lobby-resources a:hover{color:#fff1d0}
 #lobby .lobby-resources a:focus-visible{outline:2px solid #ffd499;outline-offset:3px}
+
+/* Mobile first paint: preserve the saloon and moving sky with smaller textures.
+   All controls render immediately; the title gets a short, compositor-only
+   landing animation rather than hiding the largest element offscreen. */
+@media(max-width:760px){
+ :root{
+  --saloon-hero:url("__SALOON_HERO_MOBILE__");
+  --saloon-sky:url("__SALOON_SKY_MOBILE__");
+  --rodeo-card-art:url("__RODEO_CARD_BACK_MOBILE__");
+  --art-hat:url("__HAT_MOBILE__");
+  --art-horseshoe:url("__HORSESHOE_MOBILE__");
+  --art-cactus:url("__CACTUS_MOBILE__");
+ }
+ body:has(#lobby:not([hidden])) header{display:grid;grid-template-columns:minmax(0,1fr) auto}
+ body:has(#lobby:not([hidden])) header .logo{min-width:0;white-space:nowrap}
+ body:has(#lobby:not([hidden])) header nav{flex-wrap:nowrap;flex-shrink:0}
+ body:has(#lobby:not([hidden])) header #loginBtn,
+ body:has(#lobby:not([hidden])) header #profileBtn{width:106px;max-width:106px;min-width:106px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ #lobby .intro .lead,#lobby .mode-panels>.mode,#lobby .lobby-options,
+ #lobby .hero-art,#lobby .hero-card{animation:none}
+ #lobby .intro h1.rodeo-title{animation:rodeoMobileTitleDrop .48s cubic-bezier(.22,.75,.35,1) both}
+ #lobby .lobby-resources{gap:8px 14px;align-content:flex-start}
+}
+@keyframes rodeoMobileTitleDrop{
+ 0%{transform:translateY(-28px)}
+ 64%{transform:translateY(3px) scaleY(.975)}
+ 84%{transform:translateY(-2px)}
+ 100%{transform:none}
+}
+@media(min-width:351px) and (max-width:400px){
+ body:has(#lobby:not([hidden])) header .logo{font-size:16px}
+}
+@media(max-width:350px){
+ body:has(#lobby:not([hidden])) header{display:flex;flex-direction:column;align-items:stretch}
+ body:has(#lobby:not([hidden])) header nav{align-self:flex-end;justify-content:flex-end}
+}
+@media(prefers-reduced-motion:reduce){
+ #lobby .intro h1.rodeo-title{animation:none!important}
+}

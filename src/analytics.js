@@ -71,9 +71,9 @@
  for(const button of banner.querySelectorAll('[data-choice]'))button.addEventListener('click',()=>choose(button.dataset.choice));
  function settings(container){
   if(!container)return;
-  const button=document.createElement('button');button.type='button';button.className='rodeo-analytics-settings';button.textContent='Analytics settings';
+  let button=container.querySelector('.rodeo-analytics-settings');
+  if(!button){button=document.createElement('button');button.type='button';button.className='rodeo-analytics-settings';button.textContent='Analytics settings';container.append(button);}
   button.addEventListener('click',()=>{const dialog=button.closest('dialog');if(dialog?.open)dialog.close();banner.hidden=false;banner.querySelector('button').focus()});
-  container.append(button);
  }
  settings(document.querySelector('.lobby-resources')||document.querySelector('footer nav'));
  settings(document.querySelector('#rules .dialog-content'));
