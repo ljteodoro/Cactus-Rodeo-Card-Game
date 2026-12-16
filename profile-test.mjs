@@ -180,6 +180,53 @@ console.log('Mid-round leave: preserves other players, skips a departing turn, h
 }
 console.log('Departure accounting: wagers stay in the pot, profiles can start elsewhere, old outcomes cannot rewrite new balances, and solo survivors can invite a rematch.');
 
+// Votes against one completed round may race without losing a vote or advancing twice.
+{
+ const a=await api('create',{mode:'friend',name:'Quick A'}),code=a.game.code,b=await api('join',{code,name:'Quick B'});
+ let g=b.game;
+ const move=async(seat,action)=>g=(await api('move',{code,token:seat.token,version:g.version,round:g.round,action})).game;
+ await move(a,{type:'start'});await move(a,{type:'draw',source:'stock'});await move(a,{type:'discard'});await move(a,{type:'cactus'});
+ await move(b,{type:'draw',source:'stock'});await move(b,{type:'discard'});await move(b,{type:'end'});
+ assert.equal(g.status,'finished');
+ const vote=seat=>api('move',{code,token:seat.token,version:g.version,round:g.round,action:{type:'rematch'}});
+ const votes=await Promise.all([vote(a),vote(b)]);
+ assert.ok(votes.some(r=>r.game.round===2));
+ const replay=await vote(b);assert.equal(replay.game.round,2);assert.equal(replay.game.status,'playing');
+ const state=(await api('state',{code,token:a.token})).game;
+ assert.deepEqual(state.ready,[false,false]);assert.equal(state.round,2);
+ assert.equal(state.version,g.version+2);assert.equal(replay.game.version,state.version);
+ await api('move',{code,token:b.token,version:g.version,round:g.round,action:{type:'draw',source:'stock'}},null,409);
+}
+console.log('Concurrent rematch votes passed: one deal, safe replay, and stale card moves still rejected.');
+
+// Queue-only changes may race a move, but card, turn and active-seat changes may not.
+{
+ const host=await api('create',{mode:'friend',name:'Host'}),code=host.game.code;
+ const b=await api('join',{code,name:'Second'}),c=await api('join',{code,name:'Third'});
+ const move=async(seat,snapshot,action,status=200)=>(await api('move',{
+  code,token:seat.token,version:snapshot.version,gameVersion:snapshot.gameVersion,round:snapshot.round,action
+ },null,status)).game;
+ let g=await move(host,c.game,{type:'start'});assert.equal(g.version,g.gameVersion);
+ // Simulate an in-progress room saved before gameVersion was introduced.
+ const row=sqlite.prepare('SELECT state FROM rooms WHERE code=?').get(code);
+ const legacy=JSON.parse(row.state);delete legacy.gameVersion;
+ sqlite.prepare('UPDATE rooms SET state=? WHERE code=?').run(JSON.stringify(legacy),code);
+ assert.equal((await api('state',{code,token:host.token})).game.gameVersion,g.version);
+ const late=await api('join',{code,name:'Queued'});assert.equal(late.game.gameVersion,g.gameVersion);
+ assert.equal(late.game.version,g.version+1);
+ g=await move(host,g,{type:'draw',source:'stock'});assert.equal(g.phase,'held');assert.equal(g.version,g.gameVersion);
+ const held=g;
+ await api('leave',{code,token:late.token});
+ g=await move(host,held,{type:'discard'});assert.equal(g.phase,'finish');
+ const rejected=await move(host,held,{type:'replace',i:0},409);assert.equal(rejected.phase,'finish');
+ await api('leave',{code,token:c.token});
+ const changed=await move(host,g,{type:'end'},409);
+ assert.equal(changed.players[2].departed,true);assert.notEqual(changed.gameVersion,g.gameVersion);
+ g=await move(host,changed,{type:'end'});assert.equal(g.turn,1);
+ assert.equal((await api('state',{code,token:b.token})).game.turn,1);
+}
+console.log('Queued joins and leaves no longer cancel a move; real card and active-seat changes still require refreshing the turn.');
+
 const built=await readFile('dist/server/index.js','utf8');
 const published=(await import('data:text/javascript;base64,'+Buffer.from(built).toString('base64'))).default;
 const home=await published.fetch(new Request('https://rodeo.example/'),{DB,GOOGLE_SITE_VERIFICATION:'SampleGoogleToken123'});

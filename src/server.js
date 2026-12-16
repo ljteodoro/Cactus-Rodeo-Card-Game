@@ -55,7 +55,9 @@ async function settle(db,c,s){
  }
  if(stmts.length)await db.batch(stmts);
 }
-async function save(db,row,s,departure=null){
+async function save(db,row,s,{departure=null,rosterOnly=false}={}){
+ // A queue change updates polling but cannot invalidate an otherwise current move.
+ s.gameVersion=rosterOnly?(s.gameVersion??row.version):row.version+1;
  const write=db.prepare('UPDATE rooms SET state=?, version=version+1, updated_at=? WHERE code=? AND version=?').bind(JSON.stringify(s),Date.now(),row.code,row.version);
  // The room update, certain forfeit loss and account unlock commit together.
  // The preceding statement's changes() suppresses both side effects if the room CAS loses.
@@ -191,7 +193,7 @@ export default {async fetch(req,env){
     const token=secret(),prof=await reserve(db,id,c,b.name);
     const seat=attachFriend(s,b,token,prof);let joined=false;
     try{
-     if(await save(db,row,s)){joined=true;return json({token,game:await publicGame(db,s,seat,c,row.version+1)})}
+     if(await save(db,row,s,{rosterOnly:s.status==='playing'})){joined=true;return json({token,game:await publicGame(db,s,seat,c,row.version+1)})}
      if(prof){const now=await db.prepare('SELECT state FROM rooms WHERE code=?').bind(c).first();const state=JSON.parse(now?.state||'{}');if(!state.players||!participants(state).some(x=>x.accountId===id))await release(db,id,c);}
     }catch(e){if(prof&&!joined)await release(db,id,c);throw e;}
     continue;
@@ -203,17 +205,17 @@ export default {async fetch(req,env){
    if(route==='leave'){
     if(s.closed){await Promise.all(participants(s).map(x=>release(db,x.accountId,c)));return json({ok:true});}
     if(p>=s.players.length||(s.status==='waiting'&&s.players.length>1)){
-     const leaving=participants(s)[p];
-     if(p>=s.players.length)s.queue.splice(p-s.players.length,1);
+     const leaving=participants(s)[p],queued=p>=s.players.length;
+     if(queued)s.queue.splice(p-s.players.length,1);
      else{s.players.splice(p,1);s.chips.splice(p,1);s.wins.splice(p,1);resetLobby(s)}
      log(s,leaving.name+' left the room.');
      if(s.status==='waiting'&&p===0)log(s,s.players[0].name+' is now the host.');
-     if(await save(db,row,s)){await release(db,leaving.accountId,c);return json({ok:true})}continue;
+     if(await save(db,row,s,{rosterOnly:queued&&s.status==='playing'})){await release(db,leaving.accountId,c);return json({ok:true})}continue;
     }
     if(s.mode==='friend'&&(s.status==='playing'||s.status==='finished'&&(s.players.length>2||s.queue.length>0||s.players.some(x=>x.forfeited)))){
      const d={id:s.players[p].accountId,loss:s.status==='playing',score:s.hands[p].reduce((sum,x)=>sum+value(x),0),balance:s.chips[p],wager:s.bet?ANTE+(s.bet.contributed[p]||0):0};
      departFriend(s,p);
-     if(await save(db,row,s,d))return json({ok:true});continue;
+     if(await save(db,row,s,{departure:d}))return json({ok:true});continue;
     }
     closeTable(s,p);
     if(await save(db,row,s))return json({ok:true});continue;
@@ -227,8 +229,20 @@ export default {async fetch(req,env){
    }
    if(route!=='move')return json({error:'Unknown endpoint.'},404);
    if(s.closed)return json({error:'This table is closed.',game:await publicGame(db,s,p,c,row.version)},409);
-   if(b.version!==row.version)return json({error:'The table changed. Try again.',game:await publicGame(db,s,p,c,row.version)},409);
    if(p>=s.players.length)return json({error:'You are seated for the next round.'},409);
+   const rematch=b.action?.type==='rematch',roundMatch=rematch&&b.round===s.round&&s.status==='finished';
+   // Ready is an idempotent vote for one finished round. Concurrent votes may use an
+   // older version of that same result, but must never count toward a later round.
+   if(rematch&&b.round!==undefined&&(b.round===s.round-1||roundMatch&&s.ready[p])){
+    return json({game:await publicGame(db,s,p,c,row.version)});
+   }
+   const knownRoom=Number.isSafeInteger(b.version)&&b.version>=0&&b.version<=row.version;
+   const compatibleVote=roundMatch&&knownRoom;
+   const gameVersion=s.gameVersion??row.version;
+   const sameTurn=!rematch&&s.mode==='friend'&&s.status==='playing'&&knownRoom&&b.version>=gameVersion&&b.round===s.round&&b.gameVersion===gameVersion;
+   if((b.version!==row.version&&!compatibleVote&&!sameTurn)||(rematch&&b.round!==undefined&&b.round!==s.round)){
+    return json({error:'The table changed. Try again.',game:await publicGame(db,s,p,c,row.version)},409);
+   }
    act(s,p,b.action||{});
    if(s.mode==='bot'&&s.status==='playing'){if(b.action.type!=='draw')botMatch(s);botTurn(s)}
    // Rematch can compact seats; resolve the moving player's identity in the new roster.
