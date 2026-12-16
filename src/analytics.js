@@ -64,16 +64,19 @@
  const banner=document.createElement('section');
  banner.id='rodeo-analytics-banner';banner.setAttribute('aria-label','Analytics preferences');banner.hidden=true;
  banner.innerHTML='<strong>Help improve Cactus Rodeo?</strong><p>Optional Google Analytics and Tag Manager measure visits and game activity. They use cookies. Advertising consent is denied. You can decline and still play free. <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener noreferrer">How Google uses data</a>.</p><div><button type="button" data-choice="deny">Decline</button><button type="button" data-choice="allow">Allow analytics</button></div>';
+ // Defer automatic prompting while playing; an explicit settings request still opens it.
  const style=document.createElement('style');
- style.textContent='#rodeo-analytics-banner[hidden]{display:none!important}#rodeo-analytics-banner{position:fixed;z-index:9999;bottom:12px;left:12px;width:min(440px,calc(100vw - 24px));padding:14px 17px;border:1px solid #b38c57;border-radius:12px;box-shadow:0 4px 26px #0007;background:#241910;color:#ffe8c0;font:14px/1.45 system-ui,sans-serif}#rodeo-analytics-banner strong{font-size:16px}#rodeo-analytics-banner p{margin:7px 0 11px}#rodeo-analytics-banner a{color:#ffd28a;text-decoration:underline}#rodeo-analytics-banner div{display:flex;gap:8px;flex-wrap:wrap}#rodeo-analytics-banner button{flex:1;min-width:100px;border:1px solid #b38c57;background:#3b2a1b;color:#ffe8c0;padding:8px 10px;border-radius:6px;font:600 13px system-ui,sans-serif;cursor:pointer}#rodeo-analytics-banner button[data-choice=allow]{background:#ffd28a;color:#27160c}.rodeo-analytics-settings{font:inherit;font-size:12px;color:inherit;background:none;border:0;text-decoration:underline;text-underline-offset:2px;cursor:pointer;padding:0 3px}';
- document.head.append(style);document.body.append(banner);
+ style.textContent='#rodeo-analytics-banner[hidden],body:has(#game:not([hidden])) #rodeo-analytics-banner:not([data-presentation=requested]){display:none!important}#rodeo-analytics-banner{position:fixed;z-index:9999;bottom:12px;left:12px;width:min(440px,calc(100vw - 24px));padding:14px 17px;border:1px solid #b38c57;border-radius:12px;box-shadow:0 4px 26px #0007;background:#241910;color:#ffe8c0;font:14px/1.45 system-ui,sans-serif}#rodeo-analytics-banner[data-presentation=inline]{position:static;width:min(440px,100%);box-sizing:border-box;margin:16px auto 0}#rodeo-analytics-banner strong{font-size:16px}#rodeo-analytics-banner p{margin:7px 0 11px}#rodeo-analytics-banner a{color:#ffd28a;text-decoration:underline}#rodeo-analytics-banner div{display:flex;gap:8px;flex-wrap:wrap}#rodeo-analytics-banner button{flex:1;min-width:100px;border:1px solid #b38c57;background:#3b2a1b;color:#ffe8c0;padding:8px 10px;border-radius:6px;font:600 13px system-ui,sans-serif;cursor:pointer}#rodeo-analytics-banner button[data-choice=allow]{background:#ffd28a;color:#27160c}.rodeo-analytics-settings{font:inherit;font-size:12px;color:inherit;background:none;border:0;text-decoration:underline;text-underline-offset:2px;cursor:pointer;padding:0 3px}';
+ document.head.append(style);
+ const lobbyLinks=document.querySelector('#lobby .lobby-resources');
+ if(lobbyLinks){banner.dataset.presentation='inline';lobbyLinks.before(banner);}else document.body.append(banner);
  function choose(value){choice=value;try{localStorage.setItem(storageKey,value)}catch{}banner.hidden=true;if(value==='allow')start();else{stop();if(loaded)location.reload();}}
  for(const button of banner.querySelectorAll('[data-choice]'))button.addEventListener('click',()=>choose(button.dataset.choice));
  function settings(container){
   if(!container)return;
   let button=container.querySelector('.rodeo-analytics-settings');
   if(!button){button=document.createElement('button');button.type='button';button.className='rodeo-analytics-settings';button.textContent='Analytics settings';container.append(button);}
-  button.addEventListener('click',()=>{const dialog=button.closest('dialog');if(dialog?.open)dialog.close();banner.hidden=false;banner.querySelector('button').focus()});
+  button.addEventListener('click',()=>{const dialog=button.closest('dialog');if(dialog?.open)dialog.close();document.body.append(banner);banner.dataset.presentation='requested';banner.hidden=false;banner.querySelector('button').focus()});
  }
  settings(document.querySelector('.lobby-resources')||document.querySelector('footer nav'));
  settings(document.querySelector('#rules .dialog-content'));
