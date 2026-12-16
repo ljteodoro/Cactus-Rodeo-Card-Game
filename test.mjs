@@ -124,3 +124,25 @@ assert.throws(()=>act(foldParty,1,{type:'match',i:0}),/folded/);
 for(let p=2;p<5;p++)cardTurn(foldParty,p);
 assert.equal(foldParty.status,'finished');assert.ok(!foldParty.bet.winners.includes(1));assert.equal(foldParty.bet.closed,true);
 console.log('Opening betting and folded-player turn/target protections passed.');
+
+// Test the exact browser-side invitation handlers, without any clipboard permission or network.
+const {runInNewContext}=await import('node:vm');
+const inviteSource=await readFile('src/client.js','utf8');
+const inviteCodeSource=inviteSource.split('function roomCodeFrom(')[1].split('const initialCode=')[0];
+const clipboardSource=inviteSource.split('function pasteRoomCode(')[1].split("$('copyCode').onclick")[0];
+const invitationOrigin='https://cactusrodeogame.com',clipboardWrites=[],inviteAnalytics=[],prompts=[];
+const selectors={joinCode:{addEventListener(){}},inviteFeedback:{}};let pastePrevented=0,inviteError='',clipboardDenied=false;
+const inviteDriver=runInNewContext('function roomCodeFrom('+inviteCodeSource+'function pasteRoomCode('+clipboardSource+';({roomCodeFrom,pasteRoomCode,copyRoomValue})',{
+ URL,location:{origin:invitationOrigin},G:{mode:'friend',code:'ABCDE23'},$:id=>selectors[id],error:value=>{inviteError=value},
+ navigator:{clipboard:{async writeText(v){if(clipboardDenied)throw Error('Clipboard denied');clipboardWrites.push(v)}}},
+ window:{rodeoAnalytics:(...a)=>inviteAnalytics.push(a)},prompt:(...a)=>prompts.push(a),setTimeout:()=>1,clearTimeout:()=>{}
+});
+assert.equal(inviteDriver.roomCodeFrom('abcde23',invitationOrigin),'ABCDE23');
+const paste=value=>inviteDriver.pasteRoomCode({clipboardData:{getData:()=>value},preventDefault(){pastePrevented++}});
+paste(invitationOrigin+'/?room=abcde23');assert.equal(selectors.joinCode.value,'ABCDE23');assert.equal(pastePrevented,1);
+paste('https://other.example/?room=ZZZZZ23');assert.equal(selectors.joinCode.value,'ABCDE23');assert.equal(pastePrevented,2);assert.match(inviteError,/Cactus Rodeo/);
+assert.equal(inviteDriver.roomCodeFrom(invitationOrigin+'/?room=ABCDE23&room=ABCDE24',invitationOrigin),'');
+await inviteDriver.copyRoomValue('code');assert.equal(selectors.inviteFeedback.textContent,'Room code copied');
+await inviteDriver.copyRoomValue('link');assert.deepEqual(clipboardWrites,['ABCDE23',invitationOrigin+'/?room=ABCDE23']);assert.equal(selectors.inviteFeedback.textContent,'Invite link copied');assert.deepEqual(inviteAnalytics,[['invite_shared','friend']]);
+clipboardDenied=true;await inviteDriver.copyRoomValue('code');assert.deepEqual(prompts,[['Copy this room code:','ABCDE23']]);
+console.log('Invite controls passed: code copy, link copy, link paste, host check, and manual clipboard fallback.');

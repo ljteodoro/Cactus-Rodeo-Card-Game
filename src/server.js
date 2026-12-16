@@ -190,11 +190,12 @@ export default {async fetch(req,env){
    if(s.status==='finished')await settle(db,c,s);
    if(route==='leave'){
     if(s.closed){await Promise.all(participants(s).map(x=>release(db,x.accountId,c)));return json({ok:true});}
-    if(p>=s.players.length||(s.status==='waiting'&&p!==0)){
+    if(p>=s.players.length||(s.status==='waiting'&&s.players.length>1)){
      const leaving=participants(s)[p];
      if(p>=s.players.length)s.queue.splice(p-s.players.length,1);
      else{s.players.splice(p,1);s.chips.splice(p,1);s.wins.splice(p,1);resetLobby(s)}
      log(s,leaving.name+' left the room.');
+     if(s.status==='waiting'&&p===0)log(s,s.players[0].name+' is now the host.');
      if(await save(db,row,s)){await release(db,leaving.accountId,c);return json({ok:true})}continue;
     }
     closeTable(s,p);

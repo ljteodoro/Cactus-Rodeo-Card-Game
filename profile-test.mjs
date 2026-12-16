@@ -110,6 +110,22 @@ assert.equal((await api('state',{code:lobbyCode,token:lobby.token})).game.seats,
 assert.equal((await api('join',{code:lobbyCode,name:'Replacement'})).game.seats,2);
 console.log('Friend rooms passed: host-only start, simultaneous joins capped at five, late seats, reconnect, private views and final turns for five humans.');
 
+// If the host leaves a waiting lobby, the room code and the remaining seats survive.
+const original=await api('create',{mode:'friend'},'a'),handoff=original.game.code;
+const successor=await api('join',{code:handoff},'b');
+const third=await api('join',{code:handoff,name:'Guest Three'});
+await api('leave',{code:handoff,token:original.token},'a');
+assert.equal((await api('profile',{},'a')).profile.active_room,null);
+const hosted=(await api('resume',{},'b')).game;
+assert.equal(hosted.code,handoff);assert.equal(hosted.me,0);assert.equal(hosted.seats,2);
+assert.ok(hosted.log.some(row=>row.msg==='Cowboy is now the host.'));
+await api('state',{code:handoff,token:original.token},'a',403);
+await api('move',{code:handoff,token:third.token,version:hosted.version,action:{type:'start'}},null,400);
+const started=await api('move',{code:handoff,token:successor.token,version:hosted.version,action:{type:'start'}},'b');
+assert.equal(started.game.status,'playing');assert.equal(started.game.players.length,2);
+await api('leave',{code:handoff,token:successor.token},'b');
+console.log('Lobby host handoff passed: code, remaining seats, profile release, and start controls.');
+
 const built=await readFile('dist/server/index.js','utf8');
 const published=(await import('data:text/javascript;base64,'+Buffer.from(built).toString('base64'))).default;
 const home=await published.fetch(new Request('https://rodeo.example/'),{DB,GOOGLE_SITE_VERIFICATION:'SampleGoogleToken123'});

@@ -1520,3 +1520,6 @@ body:has(#lobby:not([hidden])) header{position:relative;z-index:4}
 @media(prefers-reduced-motion:reduce){
  #lobby .intro h1.rodeo-title{animation:none!important}
 }
+
+/* Sharing stays compact on narrow screens; feedback also reaches screen readers. */
+#game .room-tools{position:relative;flex-wrap:wrap}#game .room-tools .room-code-copy{white-space:nowrap}#game .room-code-copy span{font-size:10px;letter-spacing:.04em}#inviteFeedback:empty{display:none}#inviteFeedback:not(:empty){position:absolute;right:0;top:calc(100% + 4px);z-index:9;padding:6px 8px;border-radius:6px;background:#281b16;color:#fff0d1;white-space:nowrap}

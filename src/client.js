@@ -6,7 +6,17 @@ $('nickname').value=localStorage.getItem('cactusName')||'';
 $('bettingEnabled').checked=localStorage.getItem('cactusBetting')!=='off';$('bettingEnabled').onchange=()=>localStorage.setItem('cactusBetting',$('bettingEnabled').checked?'on':'off');
 $('nickname').oninput=()=>localStorage.setItem('cactusName',$('nickname').value);
 const savedDifficulty=localStorage.getItem('cactusDifficulty');if(['smart','easy'].includes(savedDifficulty))$('difficulty').value=savedDifficulty;$('difficulty').onchange=()=>localStorage.setItem('cactusDifficulty',$('difficulty').value);
-const qp=new URLSearchParams(location.search);if(qp.get('room'))$('joinCode').value=qp.get('room').toUpperCase().slice(0,7);
+function roomCodeFrom(text,origin){
+ const value=String(text??'').trim();
+ if(/^[A-Z2-9]{7}$/i.test(value))return value.toUpperCase();
+ try{
+  const url=new URL(value);
+  if(url.origin!==origin||url.pathname!=='/'||url.searchParams.getAll('room').length!==1)return '';
+  const code=url.searchParams.get('room');
+  return /^[A-Z2-9]{7}$/i.test(code)?code.toUpperCase():'';
+ }catch{return '';}
+}
+const initialCode=roomCodeFrom(location.href,location.origin);if(initialCode)$('joinCode').value=initialCode;
 
 function selectSection(kind,key){
  document.querySelectorAll('[data-'+kind+']').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset[kind]===key)));
@@ -128,7 +138,30 @@ async function leave(){
 $('botBtn').onclick=()=>enter('create','bot');$('partyBtn').onclick=()=>enter('create','party');$('createBtn').onclick=()=>enter('create','friend');$('joinBtn').onclick=()=>enter('join','friend');$('joinCode').oninput=e=>e.target.value=e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'');$('joinCode').onkeydown=e=>{if(e.key==='Enter')$('joinBtn').click()};
 $('homeBtn').onclick=()=>{if(!G||G.status!=='playing'||confirm('Leave this game? An unfinished round is forfeited, and any wagered play money stays in the pot.'))leave()};$('resultHome').onclick=leave;
 $('rulesBtn').onclick=()=>{selectSection('rules','cards');$('rules').showModal()};$('closeRules').onclick=$('doneRules').onclick=()=>$('rules').close();$('viewBoard').onclick=()=>$('result').close();$('rematch').onclick=()=>{$('result').close();move({type:'rematch'})};
-$('copyBtn').onclick=async()=>{const url=location.origin+'/?room='+G.code;try{await navigator.clipboard.writeText(url);window.rodeoAnalytics?.('invite_shared','friend');$('copyBtn').textContent='Copied!';setTimeout(()=>$('copyBtn').textContent='Copy link',1500)}catch{prompt('Share this link with your friends:',url)}};
+function pasteRoomCode(e){
+ const text=e.clipboardData?.getData('text/plain')||'';
+ const code=roomCodeFrom(text,location.origin);
+ if(!code){
+  if(/^https?:\/\//i.test(text.trim())){e.preventDefault();error('Paste a Cactus Rodeo invite link or a 7-character room code.');}
+  return;
+ }
+ e.preventDefault();$('joinCode').value=code;error('');
+}
+$('joinCode').addEventListener('paste',pasteRoomCode);
+let shareTimer;
+async function copyRoomValue(kind){
+ if(!G||G.mode!=='friend')return;
+ const isCode=kind==='code',value=isCode?G.code:location.origin+'/?room='+G.code;
+ const feedback=$('inviteFeedback');
+ try{
+  await navigator.clipboard.writeText(value);
+  if(!isCode)window.rodeoAnalytics?.('invite_shared','friend');
+  clearTimeout(shareTimer);feedback.textContent=isCode?'Room code copied':'Invite link copied';
+  shareTimer=setTimeout(()=>{feedback.textContent='';},1800);
+ }catch{prompt(isCode?'Copy this room code:':'Copy this invitation link:',value);}
+}
+$('copyCode').onclick=()=>copyRoomValue('code');
+$('copyBtn').onclick=()=>copyRoomValue('link');
 function power(c){if(!c)return null;return c.r==='Q'?'Swap':['J','10','9'].includes(c.r)?'Spy':['8','7','6'].includes(c.r)?'Peek':null}
 function face(el,c){el.replaceChildren();el.className='playing-card face'+ (['♥','♦'].includes(c.s)?' red':'');const corner=document.createElement('span');corner.className='corner';corner.textContent=c.r;const suit=document.createElement('span');suit.textContent=c.s;corner.append(suit);const center=document.createElement('span');center.className='pip';center.textContent=c.s;const bottom=corner.cloneNode(true);bottom.classList.add('flip');el.append(corner,center,bottom);el.setAttribute('data-rank',c.r)}
 function back(el){el.removeAttribute('data-rank');el.replaceChildren();el.className='playing-card card-back';const mark=document.createElement('span');mark.textContent='✳';const tiny=document.createElement('small');tiny.textContent='CACTUS RODEO';el.append(mark,tiny)}
@@ -324,4 +357,4 @@ else if(G.phase==='finish'){stage('Move complete',G.caller!==null?'End your fina
 if(G.discard&&G.hands[m].some(Boolean)){button('Match a card',()=>{matching=true;swapSlot=null;render()},'outline match',busy)}
 }
 const hero=document.querySelector('.hero-art');if(hero){hero.addEventListener('pointermove',e=>{if(reducedMotion()||e.pointerType==='touch')return;const r=hero.getBoundingClientRect();hero.style.setProperty('--hero-x',((e.clientX-r.left)/r.width-.5)*7+'px');hero.style.setProperty('--hero-y',((e.clientY-r.top)/r.height-.5)*7+'px')});hero.addEventListener('pointerleave',()=>{hero.style.setProperty('--hero-x','0px');hero.style.setProperty('--hero-y','0px')})}
-(async()=>{await refreshProfile();try{const saved=JSON.parse(localStorage.getItem('cactusSession')||'null');if(saved&&(!qp.get('room')||qp.get('room').toUpperCase()===saved.code)){const d=await api('state',saved);persist({token:saved.token,game:d.game})}}catch{localStorage.removeItem('cactusSession')}})();
+(async()=>{await refreshProfile();try{const saved=JSON.parse(localStorage.getItem('cactusSession')||'null');if(saved&&(!initialCode||initialCode===saved.code)){const d=await api('state',saved);persist({token:saved.token,game:d.game})}}catch{localStorage.removeItem('cactusSession')}})();
