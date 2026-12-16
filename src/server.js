@@ -55,8 +55,18 @@ async function settle(db,c,s){
  }
  if(stmts.length)await db.batch(stmts);
 }
-async function save(db,row,s){
- const res=await db.prepare('UPDATE rooms SET state=?, version=version+1, updated_at=? WHERE code=? AND version=?').bind(JSON.stringify(s),Date.now(),row.code,row.version).run();
+async function save(db,row,s,departure=null){
+ const write=db.prepare('UPDATE rooms SET state=?, version=version+1, updated_at=? WHERE code=? AND version=?').bind(JSON.stringify(s),Date.now(),row.code,row.version);
+ // The room update, certain forfeit loss and account unlock commit together.
+ // The preceding statement's changes() suppresses both side effects if the room CAS loses.
+ let res;
+ if(departure?.id){
+  const stmts=[write];
+  if(departure.loss)stmts.push(db.prepare('INSERT OR IGNORE INTO profile_rounds (account_id,room_code,round_no,mode,result,score,balance,payout,wager,net,completed_at) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE changes()=1')
+   .bind(departure.id,row.code,s.round,s.mode,'loss',departure.score,departure.balance,0,departure.wager,-departure.wager,Date.now()));
+  stmts.push(db.prepare('UPDATE profiles SET active_room=NULL,updated_at=? WHERE id=? AND active_room=? AND changes()=1').bind(Date.now(),departure.id,row.code));
+  [res]=await db.batch(stmts);
+ }else res=await write.run();
  if(res.meta.changes!==1)return false;
  await settle(db,row.code,s);
  if(s.closed)await Promise.all(participants(s).map(p=>release(db,p.accountId,row.code)));
@@ -64,7 +74,8 @@ async function save(db,row,s){
 }
 async function publicGame(db,s,p,c,version){
  const v=view(s,p,c,version);
- await Promise.all(participants(s).slice(0,v.players.length).map(async(x,i)=>{
+ const roster=v.queued?participants(s).filter(x=>!x.departed):s.players;
+ await Promise.all(roster.map(async(x,i)=>{
   if(!x.accountId)return;
   const r=await db.prepare('SELECT best_streak FROM profiles WHERE id=?').bind(x.accountId).first();v.players[i].bestStreak=r?.best_streak||0;
  }));
@@ -174,9 +185,9 @@ export default {async fetch(req,env){
    if(!row)return json({error:'Room not found. Check the room code.'},404);
    const s=upgrade(JSON.parse(row.state)),p=playerIndex(s,id,b.token);
    if(route==='join'){
-    if(p>=0)return json({token:participants(s)[p].token,game:await publicGame(db,s,p,c,row.version)});
+    if(p>=0){if(participants(s)[p].departed)return json({error:'You left this round. Wait for the next deal to rejoin.'},409);return json({token:participants(s)[p].token,game:await publicGame(db,s,p,c,row.version)});}
     if(s.closed||s.mode!=='friend'||!['waiting','playing','finished'].includes(s.status))return json({error:'This room is closed.'},409);
-    if(participants(s).length>=MAX_FRIEND_PLAYERS)return json({error:'This room is full (5 players max).'},409);
+    if(occupied(s)>=MAX_FRIEND_PLAYERS)return json({error:'This room is full (5 players max).'},409);
     const token=secret(),prof=await reserve(db,id,c,b.name);
     const seat=attachFriend(s,b,token,prof);let joined=false;
     try{
@@ -186,6 +197,7 @@ export default {async fetch(req,env){
     continue;
    }
    if(p<0)return json({error:'Your room session expired. If this is an account game, sign back in.'},403);
+   if(participants(s)[p].departed)return route==='leave'?json({ok:true}):json({error:'You left this round.'},403);
    // A completed result is persisted before any rematch, even if a previous request stopped after saving.
    if(s.status==='finished')await settle(db,c,s);
    if(route==='leave'){
@@ -197,6 +209,11 @@ export default {async fetch(req,env){
      log(s,leaving.name+' left the room.');
      if(s.status==='waiting'&&p===0)log(s,s.players[0].name+' is now the host.');
      if(await save(db,row,s)){await release(db,leaving.accountId,c);return json({ok:true})}continue;
+    }
+    if(s.mode==='friend'&&(s.status==='playing'||s.status==='finished'&&(s.players.length>2||s.queue.length>0||s.players.some(x=>x.forfeited)))){
+     const d={id:s.players[p].accountId,loss:s.status==='playing',score:s.hands[p].reduce((sum,x)=>sum+value(x),0),balance:s.chips[p],wager:s.bet?ANTE+(s.bet.contributed[p]||0):0};
+     departFriend(s,p);
+     if(await save(db,row,s,d))return json({ok:true});continue;
     }
     closeTable(s,p);
     if(await save(db,row,s))return json({ok:true});continue;
@@ -214,7 +231,8 @@ export default {async fetch(req,env){
    if(p>=s.players.length)return json({error:'You are seated for the next round.'},409);
    act(s,p,b.action||{});
    if(s.mode==='bot'&&s.status==='playing'){if(b.action.type!=='draw')botMatch(s);botTurn(s)}
-   if(await save(db,row,s))return json({game:await publicGame(db,s,p,c,row.version+1)});
+   // Rematch can compact seats; resolve the moving player's identity in the new roster.
+   if(await save(db,row,s))return json({game:await publicGame(db,s,playerIndex(s,id,b.token),c,row.version+1)});
   }
   return json({error:'The table is busy. Try again.'},409);
  }catch(e){return json({error:e instanceof Error?e.message:'Something went wrong.'},400)}

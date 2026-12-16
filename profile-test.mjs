@@ -126,6 +126,60 @@ assert.equal(started.game.status,'playing');assert.equal(started.game.players.le
 await api('leave',{code:handoff,token:successor.token},'b');
 console.log('Lobby host handoff passed: code, remaining seats, profile release, and start controls.');
 
+// Start with five, forfeit two consecutive final-lap seats, and refill them.
+{
+ const host=await api('create',{mode:'friend',name:'Caller'}),code=host.game.code;
+ const seats=[host];for(const name of ['Second','Third','Fourth','Fifth'])seats.push(await api('join',{code,name}));
+ let g=seats[4].game;
+ const move=async (seat,action)=>g=(await api('move',{code,token:seat.token,version:g.version,action})).game;
+ const state=async()=>g=(await api('state',{code,token:seats[3].token})).game;
+ await move(host,{type:'start'});await move(host,{type:'draw',source:'stock'});await move(host,{type:'discard'});await move(host,{type:'cactus'});
+ await move(seats[1],{type:'draw',source:'stock'});
+ await api('leave',{code,token:host.token});await state();assert.equal(g.turn,1);assert.equal(g.caller,0);assert.equal(g.drawn,null);
+ await api('leave',{code,token:seats[1].token});await state();
+ assert.deepEqual([g.status,g.turn,g.stock,g.seats],['playing',2,31,3]);
+ assert.deepEqual(g.players.map(x=>x.departed),[true,true,false,false,false]);
+ assert.deepEqual(g.hands.slice(0,2),[[],[]]);assert.equal(g.players[0].forfeited,true);
+ await api('state',{code,token:host.token},null,403);
+ const replacements=await Promise.all(['New One','New Two'].map(name=>api('join',{code,name})));
+ for(const d of replacements){assert.equal(d.game.queued,true);assert.equal(d.game.players[d.game.me].name.startsWith('New '),true);assert.ok(d.game.hands.every(h=>h.length===0));}
+ await api('join',{code,name:'Too Late'},null,409);await state();assert.equal(g.seats,5);
+ for(const p of [2,3,4]){
+  assert.equal(g.turn,p);await move(seats[p],{type:'draw',source:'stock'});await move(seats[p],{type:'discard'});await move(seats[p],{type:'end'});
+ }
+ assert.equal(g.status,'finished');assert.equal(g.closed,false);assert.ok(g.winners.every(p=>p>=2));
+ assert.deepEqual(g.score.slice(0,2),[null,null]);assert.deepEqual(g.hands.slice(0,2),[[],[]]);
+ for(const p of [2,3,4])await move(seats[p],{type:'rematch'});
+ assert.equal(g.round,2);assert.equal(g.players.length,5);assert.equal(g.players[0].name,'Third');assert.equal(g.players[g.me].name,'Fifth');
+ for(const d of replacements){const r=(await api('state',{code,token:d.token})).game;assert.equal(r.queued,false);assert.equal(r.hands[r.me].length,4);}
+}
+console.log('Mid-round leave: preserves other players, skips a departing turn, honors a departed Cactus caller, frees capacity and fills the next round.');
+
+{
+ const before=(await api('profile',{},'a')).profile;
+ const host=await api('create',{mode:'friend',bettingEnabled:true},'a'),code=host.game.code;
+ const b=await api('join',{code,name:'BB'}),c=await api('join',{code,name:'CC'});
+ let g=c.game;const move=async (d,action,id)=>g=(await api('move',{code,token:d.token,version:g.version,action},id)).game;
+ await move(host,{type:'start'},'a');await move(host,{type:'bet',action:'raise',amount:25},'a');
+ await api('leave',{code,token:host.token},'a');await api('leave',{code,token:host.token},'a');
+ const left=(await api('profile',{},'a')).profile;
+ assert.deepEqual([left.active_room,left.balance,left.losses,left.total_wagered],[null,before.balance-35,before.losses+1,before.total_wagered+35]);
+ await api('join',{code},'a',409);
+ const next=await api('create',{mode:'bot',bettingEnabled:true},'a');await api('leave',{code:next.game.code,token:next.token},'a');
+ const afterNewTable=(await api('profile',{},'a')).profile;
+ g=(await api('state',{code,token:b.token})).game;assert.deepEqual([g.turn,g.bet.pot,g.status],[1,55,'playing']);
+ await move(b,{type:'bet',action:'call'});await move(c,{type:'bet',action:'fold'});
+ assert.equal(g.status,'finished');assert.deepEqual(g.winners,[1]);assert.equal(g.bet.awarded,80);
+ const afterOldRoom=(await api('profile',{},'a')).profile;assert.equal(afterOldRoom.balance,afterNewTable.balance);assert.equal(afterOldRoom.losses,afterNewTable.losses);
+ // Remaining player can rematch with a new friend without waiting on the former seats.
+ await api('leave',{code,token:c.token});g=(await api('state',{code,token:b.token})).game;
+ assert.equal(g.seats,1);assert.equal(g.closed,false);
+ await api('move',{code,token:b.token,version:g.version,action:{type:'rematch'}},null,400);
+ g=(await api('join',{code,name:'New player'})).game;
+ await move(b,{type:'rematch'});assert.equal(g.status,'playing');assert.equal(g.players.length,2);assert.equal(g.round,2);
+}
+console.log('Departure accounting: wagers stay in the pot, profiles can start elsewhere, old outcomes cannot rewrite new balances, and solo survivors can invite a rematch.');
+
 const built=await readFile('dist/server/index.js','utf8');
 const published=(await import('data:text/javascript;base64,'+Buffer.from(built).toString('base64'))).default;
 const home=await published.fetch(new Request('https://rodeo.example/'),{DB,GOOGLE_SITE_VERIFICATION:'SampleGoogleToken123'});
