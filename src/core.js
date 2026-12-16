@@ -6,12 +6,40 @@ function top(s){return s.discard.at(-1)||null}
 function label(c){return c.r+c.s}
 function secret(){return Array.from(crypto.getRandomValues(new Uint8Array(24)),x=>x.toString(16).padStart(2,'0')).join('')}
 function code(){let a='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';return Array.from(crypto.getRandomValues(new Uint8Array(7)),n=>a[n%a.length]).join('')}
+const MAX_FRIEND_PLAYERS=5;
 const BOT_NAMES=['Prickles','Cholla','Poppy','Saguaro','Spike','Aloe','Sandy','Barrel','Clover','Rio'];
 function rand(n){return crypto.getRandomValues(new Uint32Array(1))[0]%n}
 function solo(s){return s.mode==='bot'||s.mode==='party'}
-function game(mode,name,token,difficulty,bettingEnabled=false,account=null){let players=[{name,token,...(account?{accountId:account.id,bestStreak:account.best_streak||0}:{})}];if(mode==='party'){let names=[...BOT_NAMES],n=4;for(let i=0;i<n;i++)players.push({name:names.splice(rand(names.length),1)[0],token:'BOT'})}else players.push({name:mode==='bot'?'Prickles':null,token:mode==='bot'?'BOT':null});let s={mode,difficulty,players,bettingEnabled:!!bettingEnabled,bettingAtStart:true,chips:players.map((_,i)=>i===0&&account?account.balance:BUY_IN),round:1,wins:players.map(()=>0),log:[],status:mode==='friend'?'waiting':'playing'};deal(s);return s}
+function participants(s){return [...s.players,...(s.queue||[])]}
+function game(mode,name,token,difficulty,bettingEnabled=false,account=null){
+ const players=[{name,token,...(account?{accountId:account.id,bestStreak:account.best_streak||0}:{})}];
+ if(mode==='party'){
+  const names=[...BOT_NAMES];for(let i=0;i<4;i++)players.push({name:names.splice(rand(names.length),1)[0],token:'BOT'});
+ }else if(mode==='bot')players.push({name:'Prickles',token:'BOT'});
+ const s={mode,difficulty,players,queue:[],bettingEnabled:!!bettingEnabled,bettingAtStart:true,chips:players.map((_,i)=>i===0&&account?account.balance:BUY_IN),round:1,wins:players.map(()=>0),log:[],status:mode==='friend'?'waiting':'playing'};
+ if(mode==='friend'){s.log=[];resetLobby(s);log(s,'Room created. Share the code to invite friends.')}else deal(s);
+ return s;
+}
+function resetLobby(s){
+ Object.assign(s,{hands:s.players.map(()=>[]),stock:[],discard:[],turn:0,phase:'lobby',drawn:null,eligible:false,caller:null,reveal:s.players.map(()=>null),ready:s.players.map(()=>false),score:null,winners:null,bet:null,motion:[],motionSeq:0});
+ s.knowledge=s.players.map(()=>s.players.map(()=>[]));
+}
+function seatFriend(s,player,balance){
+ s.players.push(player);s.chips.push(balance);s.wins.push(0);
+}
+function seatQueue(s){
+ for(const {balance,...player} of s.queue||[])seatFriend(s,player,balance);
+ s.queue=[];
+}
 function deal(s){let n=s.players.length;s.stock=deck();s.hands=s.players.map(()=>s.stock.splice(0,4));s.discard=[];s.turn=(s.round-1)%n;s.phase='draw';s.drawn=null;s.eligible=false;s.caller=null;s.reveal=s.players.map(()=>null);s.knowledge=s.players.map(()=>s.players.map(()=>[]));s.turns=0;s.last=null;s.motion=[];s.motionSeq=0;s.score=null;s.winners=null;s.forfeit=null;s.ready=s.players.map(()=>false);s.log=[];s.nextBotAt=Date.now()+1700;log(s,'Four hidden cards each. Let’s play!');if(s.bettingEnabled){setupBet(s);if(s.bettingAtStart){s.bet.stage='opening';s.phase='betting';log(s,'Opening bets: check, bet, call, raise or fold before the first card turn.')}}else s.bet=null;}
-function upgrade(s){if(!s.knowledge){s.knowledge=s.players.map((_,v)=>s.players.map((_,o)=>(v===o?s.memory?.[v]:s.spyMemory?.[v])||[]));delete s.memory;delete s.spyMemory}if(!s.motion){s.motion=[];s.motionSeq=0}return s}
+function upgrade(s){
+ s.queue??=[];
+ // Rooms saved before group lobbies had a reserved second seat and pre-dealt cards.
+ if(s.mode==='friend'&&s.status==='waiting'&&s.players[1]&&!s.players[1].token){
+  s.players.pop();s.chips=[(s.chips?.[0]??BUY_IN)+(s.bet?ANTE:0)];s.wins=[s.wins[0]||0];
+  resetLobby(s);s.log=[];log(s,'Room ready. Share the code to invite friends.');
+ }
+ if(!s.knowledge){s.knowledge=s.players.map((_,v)=>s.players.map((_,o)=>(v===o?s.memory?.[v]:s.spyMemory?.[v])||[]));delete s.memory;delete s.spyMemory}if(!s.motion){s.motion=[];s.motionSeq=0}return s}
 function memories(s,v,o){return s.knowledge[v][o]}
 function activePlayer(s,p){return !s.bet?.folded[p]&&s.forfeit!==p}
 function opponents(s,p){return s.players.map((_,i)=>i).filter(i=>i!==p&&activePlayer(s,i))}
@@ -83,7 +111,12 @@ function finish(s){
  }else log(s,'Cards revealed. '+(w.length>1?'Tie for first: '+w.map(i=>s.players[i].name).join(', '):s.players[w[0]].name+' wins!'));
 }
 function act(s,p,a){let others=opponents(s,p),other=others[0],n=s.players[p].name;
- if(a.type==='rematch'){if(s.closed)fail('This table is closed. Start a new game.');if(s.status!=='finished')fail('Finish this round first.');s.ready[p]=true;if(solo(s))s.ready.fill(true);if(s.ready.every(Boolean)){s.round++;s.status='playing';s.bettingAtStart=true;deal(s)}return}
+ if(a.type==='start'){
+  if(s.mode!=='friend'||s.status!=='waiting'||p!==0)fail('Only the host can start the round from the lobby.');
+  if(s.players.length<2)fail('At least two players are needed.');
+  s.status='playing';deal(s);return;
+ }
+ if(a.type==='rematch'){if(s.closed)fail('This table is closed. Start a new game.');if(s.status!=='finished')fail('Finish this round first.');s.ready[p]=true;if(solo(s))s.ready.fill(true);if(s.ready.every(Boolean)){s.round++;s.status='playing';s.bettingAtStart=true;seatQueue(s);deal(s)}return}
  if(s.status!=='playing')fail('The game is not active.');
  if(s.phase==='betting'){if(a.type!=='bet')fail('Complete betting first.');bettingAction(s,p,a);return}
  if(a.type==='bet')fail('Opening betting has closed.');
@@ -93,8 +126,8 @@ function act(s,p,a){let others=opponents(s,p),other=others[0],n=s.players[p].nam
  if(a.type==='draw'){if(s.phase!=='draw')fail('You already drew a card.');let c=a.source==='discard'?s.discard.pop():drawStock(s);if(!c)fail('That pile is empty.');s.drawn={r:c.r,s:c.s};s.eligible=a.source!=='discard'||!!c.usable;s.source=a.source==='discard'?'discard':'stock';s.phase='held';motion(s,'draw',p,{source:s.source});log(s,n+' drew '+(s.source==='discard'?'a '+label(c)+' from the discard pile.':'from the deck.'));return}
  if(a.type==='replace'){if(s.phase!=='held'||!validSlot(s,p,a.i))fail('Draw a card, then choose a slot.');let c=s.hands[p][a.i];s.hands[p][a.i]=s.drawn;forget(s,p,a.i);known(s,p,p,a.i,s.drawn);if(s.source==='discard')others.forEach(v=>known(s,v,p,a.i,s.drawn));discard(s,c,true);motion(s,'replace',p,{i:a.i,card:c});log(s,n+' replaced a card and discarded '+label(c)+'.');s.drawn=null;s.phase='finish';return}
  if(a.type==='discard'||a.type==='power'){if(s.phase!=='held')fail('Draw a card first.');let pow=power(s.drawn);if(a.type==='power'&&(!pow||!s.eligible))fail('No usable power on this card.');discard(s,s.drawn,false);motion(s,a.type,p,{card:s.drawn});log(s,n+' discarded '+label(s.drawn)+(a.type==='power'?' to use '+pow.toUpperCase()+'.':'.'));s.drawn=null;s.phase=a.type==='power'?pow:'finish';return}
- if(a.type==='peek'){if(s.phase!=='peek'&&s.phase!=='spy')fail('No peek power is active.');let owner=s.phase==='peek'?p:(a.owner??other);if(s.phase==='spy'&&(owner===p||!activePlayer(s,owner))||!validSlot(s,owner,a.i))fail('Choose an existing card.');let c=s.hands[owner][a.i];known(s,p,owner,a.i,c);s.reveal[p]={owner,i:a.i,card:c,id:secret()};motion(s,'peek',p,{owner,i:a.i});log(s,n+' peeked at '+(owner===p?'their own':s.players[owner].name+'’s')+' card.');s.phase='finish';return}
- if(a.type==='swap'){let owner=a.owner??other;if(s.phase!=='swap'||owner===p||!activePlayer(s,owner)||!validSlot(s,p,a.i)||!validSlot(s,owner,a.j))fail('Select one card from each hand.');[s.hands[p][a.i],s.hands[owner][a.j]]=[s.hands[owner][a.j],s.hands[p][a.i]];for(let v=0;v<s.players.length;v++){let mem=memories(s,v,p),opp=memories(s,v,owner);[mem[a.i],opp[a.j]]=[opp[a.j]??null,mem[a.i]??null]}motion(s,'swap',p,{owner,i:a.i,j:a.j});log(s,n+' swapped a hidden card with '+s.players[owner].name+'.');s.phase='finish';return}
+ if(a.type==='peek'){if(s.phase!=='peek'&&s.phase!=='spy')fail('No peek power is active.');let owner=s.phase==='peek'?p:(a.owner??other);if(!validSlot(s,owner,a.i)||(s.phase==='spy'&&(owner===p||!activePlayer(s,owner))))fail('Choose an existing card.');let c=s.hands[owner][a.i];known(s,p,owner,a.i,c);s.reveal[p]={owner,i:a.i,card:c,id:secret()};motion(s,'peek',p,{owner,i:a.i});log(s,n+' peeked at '+(owner===p?'their own':s.players[owner].name+'’s')+' card.');s.phase='finish';return}
+ if(a.type==='swap'){let owner=a.owner??other;if(s.phase!=='swap'||owner===p||!validSlot(s,p,a.i)||!validSlot(s,owner,a.j)||!activePlayer(s,owner))fail('Select one card from each hand.');[s.hands[p][a.i],s.hands[owner][a.j]]=[s.hands[owner][a.j],s.hands[p][a.i]];for(let v=0;v<s.players.length;v++){let mem=memories(s,v,p),opp=memories(s,v,owner);[mem[a.i],opp[a.j]]=[opp[a.j]??null,mem[a.i]??null]}motion(s,'swap',p,{owner,i:a.i,j:a.j});log(s,n+' swapped a hidden card with '+s.players[owner].name+'.');s.phase='finish';return}
  if(a.type==='skipPower'){if(!['peek','spy','swap'].includes(s.phase))fail('No power is active.');s.phase='finish';return}
  if(a.type==='end'||a.type==='cactus'){if(s.phase!=='finish'&&!(s.phase==='draw'&&(!count(s.hands[p])||!s.stock.length&&!s.discard.length)))fail('Complete your turn first.');if(a.type==='cactus'&&s.caller!==null)fail('Cactus has already been called.');if(a.type==='cactus'){s.caller=p;motion(s,'cactus',p);log(s,n+' called CACTUS! '+(s.players.length===2?'One last turn.':'Everyone else has one final turn.'))}let next=nextActive(s,p);if(s.caller===next){if(s.bettingEnabled&&s.bet&&!s.bettingAtStart)beginBet(s);else finish(s);return}s.turn=next;s.phase='draw';s.turns++;s.nextBotAt=Date.now()+1900;return}
  fail('Unknown move.');
@@ -128,4 +161,11 @@ function closeTable(s,p){
  }else if(s.status==='waiting')s.status='cancelled';
  s.closed=true;
 }
-function view(s,p,code,version){return {code,version,mode:s.mode,difficulty:s.difficulty,status:s.status,me:p,players:s.players.map(({name,bestStreak,accountId})=>({name,bestStreak:bestStreak||0,registered:!!accountId})),hands:s.hands.map(h=>h.map(c=>c?(s.status==='finished'?{r:c.r,s:c.s}:true):null)),stock:s.stock.length,canDrawStock:s.stock.length>0||s.discard.length>1,discard:top(s),turn:s.turn,phase:s.phase,drawn:s.turn===p?s.drawn:null,eligible:s.turn===p&&s.eligible,caller:s.caller,round:s.round,closed:!!s.closed,winners:s.winners||null,forfeit:s.forfeit??null,wins:s.wins,log:s.log,score:s.score,ready:s.ready,reveal:s.reveal[p],last:s.last,motion:s.motion||[],motionSeq:s.motionSeq||0,bettingEnabled:!!s.bettingEnabled,chips:s.bettingEnabled?s.chips:null,bet:s.bet?{...s.bet,limits:betLimits(s,p)}:null};}
+function view(s,p,code,version){
+ const seats=participants(s).length,queued=p>=s.players.length;
+ if(queued){
+  // Waiting players receive roster and capacity only, never the live round or its hidden information.
+  const players=participants(s);s={...s,players,status:s.closed?'cancelled':'waiting',wins:[...s.wins,...(s.queue||[]).map(()=>0)],log:[]};
+  resetLobby(s);
+ }
+ return {code,version,queued,seats,maxPlayers:s.mode==='friend'?MAX_FRIEND_PLAYERS:s.players.length,mode:s.mode,difficulty:s.difficulty,status:s.status,me:p,players:s.players.map(({name,bestStreak,accountId})=>({name,bestStreak:bestStreak||0,registered:!!accountId})),hands:s.hands.map(h=>h.map(c=>c?(s.status==='finished'?{r:c.r,s:c.s}:true):null)),stock:s.stock.length,canDrawStock:s.stock.length>0||s.discard.length>1,discard:top(s),turn:s.turn,phase:s.phase,drawn:s.turn===p?s.drawn:null,eligible:s.turn===p&&s.eligible,caller:s.caller,round:s.round,closed:!!s.closed,winners:s.winners||null,forfeit:s.forfeit??null,wins:s.wins,log:s.log,score:s.score,ready:s.ready,reveal:s.reveal[p],last:s.last,motion:s.motion||[],motionSeq:s.motionSeq||0,bettingEnabled:!!s.bettingEnabled,chips:s.bettingEnabled?s.chips:null,bet:s.bet?{...s.bet,limits:betLimits(s,p)}:null};}

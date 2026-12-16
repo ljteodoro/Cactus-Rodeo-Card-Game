@@ -21,7 +21,7 @@ No credit card, paid plan or custom domain is needed for the game within Workers
 1. Create or sign in to a free [Cloudflare account](https://dash.cloudflare.com/). In the Cloudflare dashboard, keep **Workers Free**; do not buy a custom domain or select a paid plan.
 2. Install Node.js 22 or later (24 recommended) from https://nodejs.org/ if needed. Extract this ZIP, open the folder in Terminal, PowerShell or a code editor terminal.
 3. Run `npm run deploy:free`. Confirm FREE, choose a new Worker name (default cactus-rodeo), and follow the official Wrangler account authorization prompts. The script builds the game, provisions/reuses a D1 database, creates the DB binding and applies the SQL migrations, then deploys. Wrangler's install/login may require browser approval; script does not add paid products.
-4. Wrangler prints your exact live HTTPS `workers.dev` address. Share that link with friends. Do not guess the URL. Test one guest bot game and one two-browser private room, including play-money and profile creation.
+4. Wrangler prints your exact live HTTPS `workers.dev` address. Share that link with friends. Do not guess the URL. Test one guest bot game and one private room with two to five browsers, including play-money and profile creation.
 
 The original ChatGPT Site is not changed. The new Worker has fresh, separate storage; ChatGPT profiles and saved tables do not transfer. Players may play as guests or create a new profile protected by a private, randomly generated recovery key. Save that key securely to restore on other devices, and never share it.
 
@@ -97,3 +97,7 @@ The production site also loads container `GTM-PMQ5F5HJ` after the visitor grants
 ## Tests
 
 Run `npm test` with Node 24. This exercises bot and multiplayer mechanics, betting, profile stats, secure recovery keys, cookie-based authentication, forged identity header and cross-origin rejection, and SEO endpoints using SQLite as a D1 test double. The ZIP contains a built copy; GitHub builds the same bundle from source using npm run build. Remote deployments need Cloudflare authorization and a fresh D1 database.
+
+### Friend rooms
+
+One code seats up to five people, including the host. The host starts with at least two players. Anyone who joins after a round starts is dealt into the next round when the current players choose Rematch.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 let core=await readFile('src/core.js','utf8');
-const {game,deal,act,botTurn,view,value,count,top,upgrade}=await import('data:text/javascript;base64,'+Buffer.from(core+'\nexport {game,deal,act,botTurn,view,value,count,top,upgrade}').toString('base64'));
+const {game,deal,act,botTurn,view,value,count,top,upgrade,seatFriend}=await import('data:text/javascript;base64,'+Buffer.from(core+'\nexport {game,deal,act,botTurn,view,value,count,top,upgrade,seatFriend}').toString('base64'));
 for(let i=0;i<100;i++){
  let s=game('bot','You','TOKEN','smart');
  for(let t=0;t<80&&s.status==='playing';t++){
@@ -16,7 +16,7 @@ for(let i=0;i<100;i++){
  }
  assert.equal(s.status,'finished');assert.equal(s.score.length,2);
 }
-let s=game('friend','A','1','smart');s.players[1]={name:'B',token:'2'};s.status='playing';
+let s=game('friend','A','1','smart');seatFriend(s,{name:'B',token:'2'},100);act(s,0,{type:'start'});
 s.hands[0][0]={r:'7',s:'♥'};s.discard=[{r:'7',s:'♣',usable:true}];act(s,0,{type:'match',i:0});assert.equal(s.hands[0][0],null);
 s.hands[0][1]={r:'K',s:'♦'};act(s,0,{type:'match',i:1});assert.equal(s.hands[0].length,6);
 s.stock.push({r:'Q',s:'♥'});act(s,0,{type:'draw',source:'stock'});act(s,0,{type:'power'});let c=s.hands[0][1],d=s.hands[1][0];act(s,0,{type:'swap',i:1,j:0});assert.equal(s.hands[0][1],d);assert.equal(s.hands[1][0],c);act(s,0,{type:'cactus'});act(s,1,{type:'draw',source:'stock'});act(s,1,{type:'discard'});act(s,1,{type:'end'});assert.equal(s.status,'finished');
@@ -73,7 +73,7 @@ function cardTurn(s,p,last=false){
  }
  act(s,p,{type:last?'cactus':'end'});
 }
-const wager=game('friend','A','1','smart',true);wager.players[1]={name:'B',token:'2'};wager.status='playing';
+const wager=game('friend','A','1','smart',true);seatFriend(wager,{name:'B',token:'2'},100);act(wager,0,{type:'start'});
 assert.deepEqual(wager.chips,[90,90]);assert.equal(wager.bet.pot,20);
 assert.equal(wager.phase,'betting');assert.equal(wager.turn,0);
 assert.throws(()=>act(wager,1,{type:'bet',action:'raise',amount:25}),/Wait/);
@@ -85,7 +85,7 @@ act(wager,1,{type:'bet',action:'raise',amount:10});assert.equal(wager.bet.pot,80
 act(wager,0,{type:'bet',action:'fold'});assert.equal(wager.status,'finished');assert.deepEqual(wager.bet.winners,[1]);assert.equal(wager.bet.awarded,80);assert.equal(wager.chips.reduce((a,b)=>a+b,0),200);
 assert.equal(wager.bet.pot,0);assert.equal(wager.bet.payouts[1],80);
 act(wager,0,{type:'rematch'});act(wager,1,{type:'rematch'});assert.equal(wager.bet.pot,20);assert.equal(wager.chips[0],55);assert.equal(wager.chips[1],125);
-const tieGame=game('friend','A','1','smart',true);tieGame.players[1]={name:'B',token:'2'};tieGame.status='playing';
+const tieGame=game('friend','A','1','smart',true);seatFriend(tieGame,{name:'B',token:'2'},100);act(tieGame,0,{type:'start'});
 act(tieGame,0,{type:'bet',action:'check'});act(tieGame,1,{type:'bet',action:'check'});assert.equal(tieGame.phase,'draw');tieGame.hands[0]=[{r:'A',s:'♠'}];tieGame.hands[1]=[{r:'A',s:'♥'}];cardTurn(tieGame,0,true);cardTurn(tieGame,1);assert.deepEqual(tieGame.bet.payouts,[10,10]);assert.deepEqual(tieGame.chips,[100,100]);
 for(let run=0;run<160;run++){
  const s=game(run%3?'party':'bot','You','TOKEN','smart',true),total=s.players.length*100;
@@ -105,7 +105,7 @@ for(let run=0;run<160;run++){
  assert.equal(s.bet.payouts.reduce((a,b)=>a+b,0),s.bet.awarded);
 }
 // Raise can't exceed poorest live balance; a low stack is refilled free next round.
-const poor=game('friend','A','1','smart',true);poor.players[1]={name:'B',token:'2'};poor.status='playing';
+const poor=game('friend','A','1','smart',true);seatFriend(poor,{name:'B',token:'2'},100);act(poor,0,{type:'start'});
 poor.chips[0]=10;
 assert.deepEqual(view(poor,0,'X',0).bet.limits.raises,[10]);
 act(poor,0,{type:'bet',action:'raise',amount:10});act(poor,1,{type:'bet',action:'call'});assert.equal(poor.phase,'draw');cardTurn(poor,0,true);cardTurn(poor,1);

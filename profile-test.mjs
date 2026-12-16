@@ -44,14 +44,15 @@ const logout=await request('auth-logout',{}, {cookie:'__Host-rodeo='+keys.a});as
 assert.equal((await api('profile-name',{nickname:'Rodeo Ace'},'a')).profile.nickname,'Rodeo Ace');
 assert.equal((await api('profile',{},'b')).profile.nickname,'Cowboy');
 let d=await api('create',{mode:'friend',bettingEnabled:true},'a'),g=d.game,c=g.code,at=d.token;
-assert.equal(g.players[0].name,'Rodeo Ace');assert.equal(g.phase,'betting');
+assert.equal(g.players[0].name,'Rodeo Ace');assert.equal(g.phase,'lobby');
 await api('create',{mode:'bot'},'a',400);
 assert.equal((await api('resume',{},'a')).game.code,c);
 await api('state',{code:c,token:at},null,403);
 await api('state',{code:c,token:at},'other',403);
 const join=await api('join',{code:c},'b'),bt=join.token;g=join.game;
-assert.equal(g.players[1].name,'Cowboy');assert.deepEqual(g.chips,[90,90]);
+assert.equal(g.players[1].name,'Cowboy');assert.equal(g.status,'waiting');
 async function move(id,token,action){g=(await api('move',{code:c,token,version:g.version,action},id)).game;return g}
+await move('a',at,{type:'start'});assert.deepEqual(g.chips,[90,90]);
 await move('a',at,{type:'bet',action:'raise',amount:10});
 await move('b',bt,{type:'bet',action:'fold'});
 assert.equal(g.status,'finished');assert.deepEqual(g.winners,[0]);assert.deepEqual(g.chips,[110,90]);
@@ -69,6 +70,46 @@ assert.equal(pa.active_room,null);
 const guest=await api('create',{mode:'bot',bettingEnabled:true,name:'Guest'});assert.equal(guest.game.chips[0],90);assert.equal(guest.game.players[0].registered,false);
 assert.equal((await api('profile')).profile,null);
 const stale=await api('state',{code:guest.game.code,token:guest.token,knownVersion:guest.game.version});assert.equal(stale.unchanged,true);
+// Real worker room API: simultaneous joins cannot overbook; a late guest plays next round.
+const host=await api('create',{mode:'friend',name:'Host'}),room=host.game.code;
+let seats=[host],group=host.game;
+const roomMove=async (seat,action,status=200)=>{const d=await api('move',{code:room,token:seat.token,version:group.version,action},null,status);if(d.game)group=d.game;return d};
+await roomMove(host,{type:'start'},400);
+seats.push(await api('join',{code:room,name:'Two'}));group=seats[1].game;
+await roomMove(seats[1],{type:'start'},400);
+seats.push(await api('join',{code:room,name:'Three'}));group=seats[2].game;
+await roomMove(host,{type:'start'});assert.equal(group.stock,40);assert.equal(group.players.length,3);
+await roomMove(host,{type:'draw',source:'stock'});
+const joins=await Promise.all(['Four','Five','Six'].map(name=>request('join',{code:room,name})));
+assert.equal(joins.filter(r=>r.status===200).length,2);assert.equal(joins.filter(r=>r.status===409).length,1);
+for(const res of joins)if(res.ok){const d=await res.json();assert.equal(d.game.queued,true);assert.equal(d.game.status,'waiting');assert.equal(d.game.drawn,null);assert.equal(d.game.discard,null);assert.ok(d.game.hands.every(h=>h.length===0));seats[d.game.me]=d;}
+const queued=seats[3],queuedView=await api('state',{code:room,token:queued.token});assert.equal(queuedView.game.seats,5);
+assert.equal((await api('join',{code:room,token:queued.token})).token,queued.token);
+group=(await api('state',{code:room,token:host.token})).game;
+assert.equal(group.seats,5);assert.equal(group.players.length,3);
+await roomMove(queued,{type:'discard'},409);
+await roomMove(host,{type:'discard'});await roomMove(host,{type:'cactus'});
+for(const i of [1,2]){assert.equal(group.turn,i);await roomMove(seats[i],{type:'draw',source:'stock'});await roomMove(seats[i],{type:'discard'});await roomMove(seats[i],{type:'end'});}
+assert.equal(group.status,'finished');assert.equal(group.score.length,3);
+for(const i of [0,1,2])await roomMove(seats[i],{type:'rematch'});
+assert.equal(group.stock,32);assert.equal(group.round,2);assert.equal(group.players.length,5);
+for(const seat of seats){
+ const {game}=await api('state',{code:room,token:seat.token});
+ assert.equal(game.queued,false);assert.equal(game.players.length,5);assert.equal(game.hands[game.me].length,4);assert.equal(game.hands.flat().every(x=>x===true),true);
+}
+await roomMove(seats[1],{type:'draw',source:'stock'});await roomMove(seats[1],{type:'discard'});await roomMove(seats[1],{type:'cactus'});
+for(const i of [2,3,4,0]){assert.equal(group.status,'playing');assert.equal(group.turn,i);await roomMove(seats[i],{type:'draw',source:'stock'});await roomMove(seats[i],{type:'discard'});await roomMove(seats[i],{type:'end'});}
+assert.equal(group.status,'finished');assert.equal(group.score.length,5);
+await api('leave',{code:room,token:host.token});
+
+// A departure before the first round frees a seat without closing the room.
+const lobby=await api('create',{mode:'friend',name:'Host'}),lobbyCode=lobby.game.code;
+const tentative=await api('join',{code:lobbyCode,name:'Leaving'});
+await api('leave',{code:lobbyCode,token:tentative.token});
+assert.equal((await api('state',{code:lobbyCode,token:lobby.token})).game.seats,1);
+assert.equal((await api('join',{code:lobbyCode,name:'Replacement'})).game.seats,2);
+console.log('Friend rooms passed: host-only start, simultaneous joins capped at five, late seats, reconnect, private views and final turns for five humans.');
+
 const built=await readFile('dist/server/index.js','utf8');
 const published=(await import('data:text/javascript;base64,'+Buffer.from(built).toString('base64'))).default;
 const home=await published.fetch(new Request('https://rodeo.example/'),{DB,GOOGLE_SITE_VERIFICATION:'SampleGoogleToken123'});
