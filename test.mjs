@@ -146,3 +146,44 @@ await inviteDriver.copyRoomValue('code');assert.equal(selectors.inviteFeedback.t
 await inviteDriver.copyRoomValue('link');assert.deepEqual(clipboardWrites,['ABCDE23',invitationOrigin+'/?room=ABCDE23']);assert.equal(selectors.inviteFeedback.textContent,'Invite link copied');assert.deepEqual(inviteAnalytics,[['invite_shared','friend']]);
 clipboardDenied=true;await inviteDriver.copyRoomValue('code');assert.deepEqual(prompts,[['Copy this room code:','ABCDE23']]);
 console.log('Invite controls passed: code copy, link copy, link paste, host check, and manual clipboard fallback.');
+
+{
+ const {runInNewContext}=await import('node:vm');
+ const client=await readFile('src/client.js','utf8');
+ const pollSource=client.slice(client.indexOf('const connectionNotice='),client.indexOf('async function move('));
+ const banner={textContent:''},events={},seen=[];
+ let fail=true;
+ const ctx={
+  G:{code:'QA',version:3},T:'one',busy:false,polling:false,
+  $:()=>banner,error:msg=>{banner.textContent=msg;},update:g=>{ctx.G=g},
+  document:{hidden:false,addEventListener:(n,f)=>{events[n]=f;}},
+  addEventListener:(n,f)=>{events[n]=f;},
+  api:async(route,body)=>{seen.push(body);if(fail)throw Error('offline');return {unchanged:true};}
+ };
+ const poll=runInNewContext(pollSource+'\npoll',ctx);
+ await poll();assert.match(banner.textContent,/Reconnecting/);
+ fail=false;await events.online();assert.equal(banner.textContent,'');
+ banner.textContent='You already drew a card.';await poll();assert.equal(banner.textContent,'You already drew a card.');
+ ctx.document.hidden=true;events.visibilitychange();assert.equal(seen.length,3);
+ ctx.document.hidden=false;events.visibilitychange();assert.equal(seen.length,4);
+ await new Promise(resolve=>setImmediate(resolve));
+ let finish;ctx.api=()=>new Promise(resolve=>{finish=resolve;});const older=poll();
+ ctx.T='two';banner.textContent='Connection interrupted. Reconnecting…';
+ finish({unchanged:true});await older;assert.match(banner.textContent,/Reconnecting/);
+ console.log('Reconnect polling passed: unchanged clears banner, real errors stay, foreground checks resume, old sessions cannot alter the new session.');
+}
+
+{
+ const {runInNewContext}=await import('node:vm');
+ const client=await readFile('src/client.js','utf8');
+ const hints=runInNewContext(client.slice(client.indexOf('function drawHint('),client.indexOf('function stage('))+'\ndrawHint');
+ const opening={me:0,hands:[[true,true,true,true]],caller:null,canDrawStock:true,discard:null};
+ assert.match(hints(opening),/^Draw from the deck\..*face down.*remember/);
+ assert.doesNotMatch(hints(opening),/discard/);
+ assert.match(hints({...opening,discard:{r:'K'}}),/top discard/);
+ assert.match(hints({...opening,canDrawStock:false,discard:{r:'K'}}),/^The deck is empty/);
+ assert.match(hints({...opening,canDrawStock:false}),/call Cactus/);
+ assert.match(hints({...opening,hands:[[]],caller:1}),/End your final turn/);
+ assert.match(hints({...opening,caller:1}),/last move/);
+ console.log('Opening-turn guidance passed: face-down cards, available piles, empty hands and final turns.');
+}
