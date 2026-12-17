@@ -191,9 +191,15 @@ function paintClock(){
  const el=$('turnClock');
  const remaining=G?.turnDeadline?Math.max(0,Math.ceil((clockUntil-performance.now())/1000)):null;
  el.hidden=remaining===null;
+ const solo=$('soloClock');
+ solo.hidden=remaining===null||!(G?.mode==='bot'||G?.mode==='party');
  if(remaining===null)return;
  const label='Turn time: '+Math.floor(remaining/60)+':'+String(remaining%60).padStart(2,'0');
  if(el.textContent!==label)el.textContent=label;
+ if(!solo.hidden){
+  if(solo.textContent!==label)solo.textContent=label;
+  solo.classList.toggle('clock-low',remaining<=10);
+ }
 }
 function syncClock(g){clockUntil=performance.now()+(g?.turnRemainingMs??0);paintClock()}
 setInterval(paintClock,250);
