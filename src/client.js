@@ -7,12 +7,13 @@ $('bettingEnabled').checked=localStorage.getItem('cactusBetting')!=='off';$('bet
 $('nickname').oninput=()=>localStorage.setItem('cactusName',$('nickname').value);
 const savedDifficulty=localStorage.getItem('cactusDifficulty');if(['smart','easy'].includes(savedDifficulty))$('difficulty').value=savedDifficulty;$('difficulty').onchange=()=>localStorage.setItem('cactusDifficulty',$('difficulty').value);
 const music=$('rodeoMusic'),musicButton=$('musicBtn');
-let musicEnabled=false,musicTrack=null,musicAttempt=0;
+let musicEnabled=true,musicTrack=null,musicAttempt=0,soundUnlocked=false;
+try{musicEnabled=localStorage.getItem('cactusSoundMuted')!=='1'}catch{}
 let musicContext=null,musicRun=null,musicWanted=null,musicFallback=false;
 const musicBuffers=new Map(),musicOffsets=new Map(),fadingMusic=new Set();
 function paintMusic(){
  musicButton.setAttribute('aria-pressed',String(musicEnabled));
- musicButton.title=musicEnabled?'Mute music':'Turn music on';
+ musicButton.title=musicEnabled?'Mute game audio':'Unmute game audio';
 }
 function loadMusic(track){
  if(!musicBuffers.has(track)){
@@ -41,7 +42,7 @@ function playNativeMusic(track,attempt){
  if(!music.paused)return;
  music.play().catch(()=>{
   if(attempt!==musicAttempt||document.hidden)return;
-  musicWanted=null;musicEnabled=false;paintMusic();
+  musicWanted=null;soundUnlocked=false;
  });
 }
 function syncMusic(){
@@ -49,8 +50,11 @@ function syncMusic(){
   musicAttempt++;musicWanted=null;stopMusicRun();
   for(const source of fadingMusic)source.stop();
   fadingMusic.clear();music.pause();
+  for(const source of effectRuns)source.stop();
+  effectRuns.clear();
   return;
  }
+ if(!soundUnlocked)return;
  const track=G&&['playing','finished'].includes(G.status)?'table':'lobby';
  if(musicWanted===track)return;
  musicWanted=track;
@@ -60,7 +64,7 @@ function syncMusic(){
  try{
   const Context=window.AudioContext||window.webkitAudioContext;
   if(!musicContext)musicContext=new Context();
-  // Resume synchronously from the opt-in click, before fetching or decoding.
+  // Resume interrupted audio when the tab returns, before playing a track.
   const ready=musicContext.state==='running'?Promise.resolve():musicContext.resume();
   Promise.all([ready,loadMusic(track)]).then(([,buffer])=>{
    if(!active()||musicRun?.track===track)return;
@@ -82,8 +86,72 @@ function syncMusic(){
   musicFallback=true;playNativeMusic(track,attempt);
  }
 }
-musicButton.onclick=()=>{musicEnabled=!musicEnabled;paintMusic();syncMusic()};
-document.addEventListener('visibilitychange',syncMusic);
+const effectRuns=new Set(),effectBuffers=new Map();
+function unlockSound(gesture=false){
+ if(!musicEnabled||document.hidden)return;
+ if(soundUnlocked){syncMusic();return}
+ const Context=window.AudioContext||window.webkitAudioContext;
+ const unlock=()=>{if(musicEnabled){soundUnlocked=true;syncMusic()}};
+ if(musicFallback||!Context){if(gesture){musicFallback=true;unlock()}return}
+ try{
+  if(!musicContext)musicContext=new Context();
+  if(musicContext.state==='running'){unlock();return}
+  if(gesture||navigator.getAutoplayPolicy?.(musicContext)==='allowed')musicContext.resume().then(unlock,()=>{});
+ }catch{musicFallback=true;if(gesture)unlock()}
+}
+function effectBuffer(kind){
+ if(effectBuffers.has(kind))return effectBuffers.get(kind);
+ const dur={flip:.12,deal:.23,coin:.24,round:.36}[kind];
+ const rate=musicContext.sampleRate,buffer=musicContext.createBuffer(1,Math.ceil(dur*rate),rate);
+ const samples=buffer.getChannelData(0);
+ let seed=117,last=0;
+ for(let i=0;i<samples.length;i++){
+  const t=i/rate;
+  seed=(Math.imul(seed,1664525)+1013904223)|0;
+  const n=seed/2147483648,brush=n-.75*last;last=n;
+  const tap=(at,f,d)=>{const x=t-at;return x<0?0:Math.sin(2*Math.PI*f*x)*Math.min(1,x/.003)*Math.exp(-d*x)};
+  const paper=(at)=>{const x=t-at;return x<0?0:brush*Math.min(1,x/.006)*Math.exp(-x*46)*.44};
+  samples[i]=kind==='flip'?paper(0)+.22*tap(0,164,48):
+   kind==='deal'?.62*(paper(0)+paper(.065)+paper(.13)):
+   kind==='coin'?.48*tap(0,1290,22)+.20*tap(.032,2011,28)+.32*tap(.078,980,20):
+   .42*tap(0,392,12)+.28*tap(.08,523,13)+.26*tap(.15,659,14);
+  samples[i]*=Math.min(1,(dur-t)/.014);
+ }
+ effectBuffers.set(kind,buffer);
+ return buffer;
+}
+function playEffect(kind){
+ if(!musicEnabled||!soundUnlocked||document.hidden||musicContext?.state!=='running'||effectRuns.size>=4)return;
+ const source=musicContext.createBufferSource(),gain=musicContext.createGain();
+ source.buffer=effectBuffer(kind);gain.gain.value={flip:.16,deal:.14,coin:.12,round:.11}[kind];
+ source.connect(gain);gain.connect(musicContext.destination);
+ effectRuns.add(source);
+ source.onended=()=>{effectRuns.delete(source);source.disconnect();gain.disconnect()};
+ source.start();
+}
+function soundRoundOpening(g){if(g.status!=='playing')return;playEffect(g.bet?'coin':'deal')}
+function soundGameUpdate(prev,g){
+ if(!prev||prev.code!==g.code)return;
+ if(prev.round!==g.round||prev.status==='waiting'&&g.status==='playing'){soundRoundOpening(g);return}
+ const events=(g.motion||[]).filter(e=>e.id>(prev.motionSeq||0));
+ if(events.some(e=>e.type==='bet'&&e.amount>0))playEffect('coin');
+ if(events.some(e=>['draw','replace','discard','power','peek','spy','swap','match','miss'].includes(e.type)))playEffect('flip');
+ if(g.status==='finished'&&prev.status!=='finished')playEffect('round');
+}
+musicButton.onclick=()=>{
+ musicEnabled=!musicEnabled;
+ try{localStorage.setItem('cactusSoundMuted',musicEnabled?'0':'1')}catch{}
+ paintMusic();
+ if(musicEnabled)unlockSound(true);else syncMusic();
+};
+function soundInteraction(e){
+ if(!e.isTrusted||musicButton.contains(e.target)||e.type==='keydown'&&(e.repeat||e.ctrlKey||e.metaKey||e.altKey))return;
+ unlockSound(true);
+}
+document.addEventListener('click',soundInteraction,true);
+document.addEventListener('keydown',soundInteraction,true);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)syncMusic();else unlockSound()});
+paintMusic();unlockSound();
 function roomCodeFrom(text,origin){
  const value=String(text??'').trim();
  if(/^[A-Z2-9]{7}$/i.test(value))return value.toUpperCase();
@@ -214,13 +282,13 @@ function update(g){
  if(g.reveal&&g.reveal.id!==seenReveal){seenReveal=g.reveal.id;peek=g.reveal;revealed=peek;const id=seenReveal,code=g.code;
  setTimeout(()=>{if(G?.code===code&&seenReveal===id&&peek?.id===id){const hide=peek;peek=null;render();if(G.status==='playing')flipCard(cardNode(hide.owner,hide.i),hide.card,false)}},2700)}
  if(prev&&prev.round!==g.round){handPages={};activityPage=0;peek=null;seenReveal=g.reveal?.id||null;revealed=null}
- render();
+ render();soundGameUpdate(prev,g);
  if(prev)animateStateChange(prev,g);
  if(g.status==='finished'&&prev?.status!=='finished')refreshProfile();
  if(prev&&(prev.round!==g.round||(prev.status==='waiting'&&g.status==='playing')))dealAnimation();
  else if(prev){animateEvents(prev,g,before);if(revealed&&g.status==='playing')flipCard(cardNode(revealed.owner,revealed.i),revealed.card,true);if(prev.status!=='finished'&&g.status==='finished')revealAnimation(g)}
 }
-function persist(d){handPages={};activityPage=0;closeInfo();session={code:d.game.code,token:d.token};localStorage.setItem('cactusSession',JSON.stringify(session));T=d.token;G=d.game;syncClock(G);seenReveal=G.reveal?.id||null;peek=null;shownResult=0;matching=false;swapSlot=null;$('lobby').hidden=true;$('game').hidden=false;$('homeBtn').hidden=false;render();enterView($('game'));if(G.version===0&&G.status==='playing')dealAnimation();clearInterval(pollTimer);pollTimer=setInterval(poll,1800);refreshProfile();}
+function persist(d){handPages={};activityPage=0;closeInfo();session={code:d.game.code,token:d.token};localStorage.setItem('cactusSession',JSON.stringify(session));T=d.token;G=d.game;syncClock(G);seenReveal=G.reveal?.id||null;peek=null;shownResult=0;matching=false;swapSlot=null;$('lobby').hidden=true;$('game').hidden=false;$('homeBtn').hidden=false;render();enterView($('game'));if(G.version===0&&G.status==='playing'){dealAnimation();soundRoundOpening(G)}clearInterval(pollTimer);pollTimer=setInterval(poll,1800);refreshProfile();}
 async function enter(route,mode){if(busy)return;busy=true;error('');const trigger=$(route==='join'?'joinBtn':mode==='party'?'partyBtn':mode==='bot'?'botBtn':'createBtn');trigger.setAttribute('aria-busy','true');document.querySelectorAll('#lobby button').forEach(b=>b.disabled=true);try{const body={name:name(),mode,difficulty:$('difficulty').value,bettingEnabled:$('bettingEnabled').checked,code:$('joinCode').value.trim().toUpperCase()};if(route==='join'){const saved=JSON.parse(localStorage.getItem('cactusSession')||'null');if(saved?.code===body.code)body.token=saved.token}const d=await api(route,body);busy=false;persist(d);if(mode==='friend')window.rodeoAnalytics?.(route==='join'?'room_joined':'room_created',mode);if(d.game.status==='playing')window.rodeoAnalytics?.('game_started',mode)}catch(e){error(e.message)}finally{busy=false;trigger.removeAttribute('aria-busy');document.querySelectorAll('#lobby button').forEach(b=>b.disabled=false)}}
 const connectionNotice='Connection interrupted. Reconnecting…';
 async function poll(){
