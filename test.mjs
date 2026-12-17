@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 let core=await readFile('src/core.js','utf8');
-const {game,deal,act,botTurn,view,value,count,top,upgrade,seatFriend}=await import('data:text/javascript;base64,'+Buffer.from(core+'\nexport {game,deal,act,botTurn,view,value,count,top,upgrade,seatFriend}').toString('base64'));
+const {game,deal,act,botTurn,view,value,count,top,upgrade,seatFriend,expireCardTurn,FRIEND_TURN_MS}=await import('data:text/javascript;base64,'+Buffer.from(core+'\nexport {game,deal,act,botTurn,view,value,count,top,upgrade,seatFriend,expireCardTurn,FRIEND_TURN_MS}').toString('base64'));
 for(let i=0;i<100;i++){
  let s=game('bot','You','TOKEN','smart');
  for(let t=0;t<80&&s.status==='playing';t++){
@@ -186,4 +186,43 @@ console.log('Invite controls passed: code copy, link copy, link paste, host chec
  assert.match(hints({...opening,hands:[[]],caller:1}),/End your final turn/);
  assert.match(hints({...opening,caller:1}),/last move/);
  console.log('Opening-turn guidance passed: face-down cards, available piles, empty hands and final turns.');
+}
+
+{
+ const friend=game('friend','Host','H','smart');
+ seatFriend(friend,{name:'Guest',token:'G'},100);
+ assert.equal(view(friend,0,'ROOM',0).turnDeadline,null);
+ act(friend,0,{type:'start'});
+ const expiry=friend.turnDeadline;
+ assert.equal(FRIEND_TURN_MS,60_000);assert.ok(expiry>Date.now());
+ assert.equal(expireCardTurn(friend,expiry-1),false);
+ const hand=structuredClone(friend.hands[0]);
+ act(friend,0,{type:'draw',source:'stock'});
+ const drawn=friend.drawn;
+ assert.equal(friend.turnDeadline,expiry);
+ assert.equal(expireCardTurn(friend,expiry),true);
+ assert.deepEqual(friend.hands[0],hand);
+ assert.deepEqual(top(friend),{...drawn,usable:false});
+ assert.equal(friend.turn,1);assert.equal(friend.phase,'draw');
+ assert.equal(friend.turnDeadline,expiry+60_000);
+ assert.equal(expireCardTurn(friend,expiry),false);
+ act(friend,1,{type:'draw',source:'discard'});
+ assert.equal(expireCardTurn(friend,friend.turnDeadline),true);
+ assert.deepEqual(top(friend),{...drawn,usable:false});
+ assert.equal(friend.turn,0);
+ act(friend,0,{type:'draw',source:'stock'});
+ act(friend,0,{type:'discard'});
+ act(friend,0,{type:'cactus'});
+ assert.equal(friend.turn,1);
+ assert.equal(expireCardTurn(friend,friend.turnDeadline),true);
+ assert.equal(friend.status,'finished');assert.equal(friend.turnDeadline,null);
+ assert.equal(game('bot','Solo','B','smart').turnDeadline,null);
+ const betting=game('friend','Host','H','smart',true);
+ seatFriend(betting,{name:'Guest',token:'G'},100);
+ act(betting,0,{type:'start'});
+ assert.equal(betting.turnDeadline,null);
+ assert.equal(expireCardTurn(betting,Date.now()+600_000),false);
+ act(betting,0,{type:'bet',action:'check'});act(betting,1,{type:'bet',action:'check'});
+ assert.equal(betting.phase,'draw');assert.ok(betting.turnDeadline>Date.now());
+ console.log('Friend timer checks passed: deadline, no reset on draw, held cards, final turn, and untimed betting/bots.');
 }

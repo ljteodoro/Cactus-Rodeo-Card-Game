@@ -200,6 +200,24 @@ export default {async fetch(req,env){
    }
    if(p<0)return json({error:'Your room session expired. If this is an account game, sign back in.'},403);
    if(participants(s)[p].departed)return route==='leave'?json({ok:true}):json({error:'You left this round.'},403);
+   if((route==='state'||route==='move')&&hasTurnClock(s)){
+    const now=Date.now();
+    if(!Number.isFinite(s.turnDeadline)){
+     // Existing rooms receive a full minute on their first authenticated check.
+     armTurnClock(s,now);
+     if(await save(db,row,s,{rosterOnly:true})){
+      if(route==='state')return json({game:await publicGame(db,s,p,c,row.version+1)});
+     }
+     continue;
+    }
+    if(expireCardTurn(s,now)){
+     if(await save(db,row,s)){
+      const game=await publicGame(db,s,p,c,row.version+1);
+      return route==='state'?json({game}):json({error:'That turn timed out.',game},409);
+     }
+     continue;
+    }
+   }
    // A completed result is persisted before any rematch, even if a previous request stopped after saving.
    if(s.status==='finished')await settle(db,c,s);
    if(route==='leave'){
