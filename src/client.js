@@ -5,16 +5,25 @@ let pollTimer=null,profile=null,profileBusy=false;let handPages={},activityPage=
 $('nickname').value=localStorage.getItem('cactusName')||'';
 $('bettingEnabled').checked=localStorage.getItem('cactusBetting')!=='off';$('bettingEnabled').onchange=()=>localStorage.setItem('cactusBetting',$('bettingEnabled').checked?'on':'off');
 $('nickname').oninput=()=>localStorage.setItem('cactusName',$('nickname').value);
-const savedDifficulty=localStorage.getItem('cactusDifficulty');if(['smart','easy'].includes(savedDifficulty))$('difficulty').value=savedDifficulty;$('difficulty').onchange=()=>localStorage.setItem('cactusDifficulty',$('difficulty').value);
-const music=$('rodeoMusic'),musicButton=$('musicBtn');
-let musicEnabled=true,musicTrack=null,musicAttempt=0,soundUnlocked=false;
-try{musicEnabled=localStorage.getItem('cactusSoundMuted')!=='1'}catch{}
+const difficultyLabel=d=>d==='easy'?'Easy':d==='hard'?'Hard':'Medium';
+const savedDifficulty=localStorage.getItem('cactusDifficulty');
+$('difficulty').value=difficultyLabel(savedDifficulty).toLowerCase();
+$('difficulty').onchange=()=>localStorage.setItem('cactusDifficulty',$('difficulty').value);
+const music=$('rodeoMusic'),musicToggle=$('musicEnabled'),sfxToggle=$('sfxEnabled');
+let musicEnabled=true,sfxEnabled=true,musicTrack=null,musicAttempt=0,soundUnlocked=false;
+try{
+ const legacyMuted=localStorage.getItem('cactusSoundMuted')==='1';
+ const savedMusic=localStorage.getItem('cactusMusic'),savedSfx=localStorage.getItem('cactusSfx');
+ musicEnabled=savedMusic===null?!legacyMuted:savedMusic!=='off';
+ sfxEnabled=savedSfx===null?!legacyMuted:savedSfx!=='off';
+}catch{}
+musicToggle.checked=musicEnabled;sfxToggle.checked=sfxEnabled;
+const settings=$('settingsDialog'),settingsButton=$('settingsBtn');
+settingsButton.onclick=()=>{if(!settings.open)settings.showModal()};
+$('closeSettings').onclick=()=>settings.close();
+settings.addEventListener('close',()=>settingsButton.focus({preventScroll:true}));
 let musicContext=null,musicRun=null,musicWanted=null,musicFallback=false;
 const musicBuffers=new Map(),musicOffsets=new Map(),fadingMusic=new Set();
-function paintMusic(){
- musicButton.setAttribute('aria-pressed',String(musicEnabled));
- musicButton.title=musicEnabled?'Mute game audio':'Unmute game audio';
-}
 function loadMusic(track){
  if(!musicBuffers.has(track)){
   musicBuffers.set(track,fetch(music.dataset[track]).then(r=>{
@@ -50,8 +59,7 @@ function syncMusic(){
   musicAttempt++;musicWanted=null;stopMusicRun();
   for(const source of fadingMusic)source.stop();
   fadingMusic.clear();music.pause();
-  for(const source of effectRuns)source.stop();
-  effectRuns.clear();
+  if(document.hidden)stopEffects();
   return;
  }
  if(!soundUnlocked)return;
@@ -87,11 +95,12 @@ function syncMusic(){
  }
 }
 const effectRuns=new Set(),effectBuffers=new Map();
+function stopEffects(){for(const source of effectRuns)source.stop();effectRuns.clear()}
 function unlockSound(gesture=false){
- if(!musicEnabled||document.hidden)return;
- if(soundUnlocked){syncMusic();return}
+ if((!musicEnabled&&!sfxEnabled)||document.hidden)return;
+ if(soundUnlocked){if(gesture&&musicContext&&musicContext.state!=='running')musicContext.resume().catch(()=>{});syncMusic();return}
  const Context=window.AudioContext||window.webkitAudioContext;
- const unlock=()=>{if(musicEnabled){soundUnlocked=true;syncMusic()}};
+ const unlock=()=>{if(musicEnabled||sfxEnabled){soundUnlocked=true;syncMusic()}};
  if(musicFallback||!Context){if(gesture){musicFallback=true;unlock()}return}
  try{
   if(!musicContext)musicContext=new Context();
@@ -121,7 +130,7 @@ function effectBuffer(kind){
  return buffer;
 }
 function playEffect(kind){
- if(!musicEnabled||!soundUnlocked||document.hidden||musicContext?.state!=='running'||effectRuns.size>=4)return;
+ if(!sfxEnabled||!soundUnlocked||document.hidden||musicContext?.state!=='running'||effectRuns.size>=4)return;
  const source=musicContext.createBufferSource(),gain=musicContext.createGain();
  source.buffer=effectBuffer(kind);gain.gain.value={flip:.16,deal:.14,coin:.12,round:.11}[kind];
  source.connect(gain);gain.connect(musicContext.destination);
@@ -138,20 +147,24 @@ function soundGameUpdate(prev,g){
  if(events.some(e=>['draw','replace','discard','power','peek','spy','swap','match','miss'].includes(e.type)))playEffect('flip');
  if(g.status==='finished'&&prev.status!=='finished')playEffect('round');
 }
-musicButton.onclick=()=>{
- musicEnabled=!musicEnabled;
- try{localStorage.setItem('cactusSoundMuted',musicEnabled?'0':'1')}catch{}
- paintMusic();
+musicToggle.onchange=()=>{
+ musicEnabled=musicToggle.checked;
+ try{localStorage.setItem('cactusMusic',musicEnabled?'on':'off')}catch{}
  if(musicEnabled)unlockSound(true);else syncMusic();
 };
+sfxToggle.onchange=()=>{
+ sfxEnabled=sfxToggle.checked;
+ try{localStorage.setItem('cactusSfx',sfxEnabled?'on':'off')}catch{}
+ if(sfxEnabled)unlockSound(true);else stopEffects();
+};
 function soundInteraction(e){
- if(!e.isTrusted||musicButton.contains(e.target)||e.type==='keydown'&&(e.repeat||e.ctrlKey||e.metaKey||e.altKey))return;
+ if(!e.isTrusted||[musicToggle,sfxToggle].some(control=>control.labels[0]?.contains(e.target))||e.type==='keydown'&&(e.repeat||e.ctrlKey||e.metaKey||e.altKey))return;
  unlockSound(true);
 }
 document.addEventListener('click',soundInteraction,true);
 document.addEventListener('keydown',soundInteraction,true);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)syncMusic();else unlockSound()});
-paintMusic();unlockSound();
+unlockSound();
 function roomCodeFrom(text,origin){
  const value=String(text??'').trim();
  if(/^[A-Z2-9]{7}$/i.test(value))return value.toUpperCase();
@@ -495,7 +508,7 @@ function renderChairs(){
  }
 }
 function renderOpponents(ids){const zone=$('opponents');zone.replaceChildren();zone.classList.toggle('party-seats',ids.length>1);zone.style.setProperty('--seat-count',ids.length);const total=G.players.length;for(const owner of ids){const player=G.players[owner],name=player.name||'Waiting for friend',active=G.status==='playing'&&G.turn===owner;const seat=document.createElement('div');seat.className='opponent-seat'+(active?' active-seat':'')+(player.departed||G.bet?.folded[owner]?' folded-seat':'');seat.dataset.seat=owner;seat.classList.toggle('winner-seat',G.status==='finished'&&(G.winners||G.bet?.winners||[]).includes(owner));const angle=Math.PI/2+2*Math.PI*((owner-G.me+total)%total)/total;seat.style.setProperty('--seat-cos',Math.cos(angle).toFixed(6));seat.style.setProperty('--seat-sin',Math.sin(angle).toFixed(6));const header=document.createElement('div');header.className='seat';const avatar=document.createElement('span');avatar.className='avatar rival';avatar.dataset.emblem=['hat','horseshoe','bandana','skull','boot','tumbleweed','cactus'][((owner-G.me+total)%total-1)%7];avatar.textContent=name[0].toUpperCase();avatar.setAttribute('aria-hidden','true');const label=document.createElement('span');const strong=document.createElement('strong');strong.textContent=name;if(player.bestStreak>=2)strong.append(crest(player.bestStreak));const small=document.createElement('small');small.textContent=player.departed?'Left the table':G.bet?.folded[owner]?'Folded':G.hands[owner].filter(Boolean).length+' cards'+(G.bet?' · '+cash(G.chips[owner]):' · '+G.wins[owner]+'W');label.append(strong,small);header.append(avatar,label);if(active&&G.caller!==owner){const chip=document.createElement('span');chip.className='turn-chip';chip.textContent=G.phase==='betting'?'BETTING':'TURN';header.append(chip)}if(G.caller===owner&&!player.departed){const chip=document.createElement('span');chip.className='turn-chip cactus-chip';chip.textContent='CACTUS';header.append(chip)}const h=document.createElement('div');h.className='hand';seat.append(header,h);zone.append(seat);hand(owner,h)}}
-function render(){if(!G)return;syncMusic();const m=G.me,others=G.players.map((_,i)=>i).filter(i=>i!==m),order=[m,...others],my=G.players[m].name,mine=G.turn===m&&G.status==='playing',party=G.mode==='party';$('game').classList.toggle('party-game',others.length>1);$('game').toggleAttribute('data-solo-play',party||G.mode==='bot');$('table').classList.add('round-table');$('table').dataset.players=G.players.length;renderChairs();$('table').classList.toggle('betting-open',G.phase==='betting'&&G.status==='playing');$('table').classList.toggle('chips-game',!!G.bet);$('potDisplay').hidden=!G.bet;$('potHeader').hidden=!G.bet;if(G.bet){$('potValue').textContent=$('potHeaderValue').textContent=cash(G.bet.settled?G.bet.awarded:G.bet.pot);$('potCaption').textContent=$('potHeaderCaption').textContent=G.bet.settled?'POT AWARDED':'TABLE POT';}$('modeLabel').textContent=party?'PARTY · '+others.length+' BOTS':G.mode==='bot'?'1V1 · '+(G.difficulty==='easy'?'RELAXED':'STRATEGIC'):'ONLINE · FRIEND ROOM';$('roundLabel').textContent='ROUND '+G.round;$('record').replaceChildren();for(const p of order){const el=document.createElement('div');el.dataset.score=p;el.className='score-item'+(G.turn===p&&G.status==='playing'?' score-active':'');el.append(document.createTextNode(p===m?'You':G.players[p].name||'Friend'));const b=document.createElement('b');b.textContent=G.bet?cash(G.chips[p]):G.wins[p];if(G.bet){el.classList.add('chip-score');el.title='Virtual game money · '+G.wins[p]+' round wins';if(G.bet.folded[p])el.classList.add('folded-score');}if(G.players[p].departed)el.classList.add('folded-score');el.append(b);$('record').append(el)}
+function render(){if(!G)return;syncMusic();const m=G.me,others=G.players.map((_,i)=>i).filter(i=>i!==m),order=[m,...others],my=G.players[m].name,mine=G.turn===m&&G.status==='playing',party=G.mode==='party';$('game').classList.toggle('party-game',others.length>1);$('game').toggleAttribute('data-solo-play',party||G.mode==='bot');$('table').classList.add('round-table');$('table').dataset.players=G.players.length;renderChairs();$('table').classList.toggle('betting-open',G.phase==='betting'&&G.status==='playing');$('table').classList.toggle('chips-game',!!G.bet);$('potDisplay').hidden=!G.bet;$('potHeader').hidden=!G.bet;if(G.bet){$('potValue').textContent=$('potHeaderValue').textContent=cash(G.bet.settled?G.bet.awarded:G.bet.pot);$('potCaption').textContent=$('potHeaderCaption').textContent=G.bet.settled?'POT AWARDED':'TABLE POT';}$('modeLabel').textContent=party?'PARTY · '+difficultyLabel(G.difficulty).toUpperCase():G.mode==='bot'?'1V1 · '+difficultyLabel(G.difficulty).toUpperCase():'ONLINE · FRIEND ROOM';$('roundLabel').textContent='ROUND '+G.round;$('record').replaceChildren();for(const p of order){const el=document.createElement('div');el.dataset.score=p;el.className='score-item'+(G.turn===p&&G.status==='playing'?' score-active':'');el.append(document.createTextNode(p===m?'You':G.players[p].name||'Friend'));const b=document.createElement('b');b.textContent=G.bet?cash(G.chips[p]):G.wins[p];if(G.bet){el.classList.add('chip-score');el.title='Virtual game money · '+G.wins[p]+' round wins';if(G.bet.folded[p])el.classList.add('folded-score');}if(G.players[p].departed)el.classList.add('folded-score');el.append(b);$('record').append(el)}
 $('roomTools').hidden=G.mode!=='friend';$('roomCode').textContent=G.code;$('roomSeats').textContent=G.mode==='friend'?G.seats+'/'+G.maxPlayers+' players':'';$('myName').textContent=my+' (you)';if(G.players[m].bestStreak>=2)$('myName').append(crest(G.players[m].bestStreak));$('myAvatar').textContent=my[0].toUpperCase();$('myCount').textContent=G.bet?.folded[m]?'Folded':G.hands[m].filter(Boolean).length+' cards'+(G.bet?' · '+cash(G.chips[m]):' · '+G.wins[m]+'W');$('myTurn').hidden=!mine;$('myTurn').textContent=G.phase==='betting'?'YOUR BET':'YOUR TURN';$('myHand').classList.toggle('folded-hand',!!G.bet?.folded[m]);renderOpponents(others);hand(m,'myHand');$('table').classList.toggle('your-turn',mine);$('table').classList.toggle('my-win',G.status==='finished'&&(G.winners||G.bet?.winners||[]).includes(m));$('table').classList.toggle('waiting-turn',G.status==='playing'&&!mine);$('deckCount').textContent=G.stock;$('stock').disabled=!mine||G.phase!=='draw'||matching||busy||!G.canDrawStock;$('stock').classList.toggle('actionable',!$('stock').disabled);$('stock').onclick=()=>move({type:'draw',source:'stock'});
 const dis=$('discard');if(G.discard)face(dis,G.discard);else{dis.className='playing-card empty';dis.textContent='EMPTY'}dis.disabled=!mine||G.phase!=='draw'||!G.discard||matching||busy;if(!dis.disabled)dis.classList.add('actionable');dis.onclick=()=>move({type:'draw',source:'discard'});$('heldZone').hidden=!G.drawn;if(G.drawn)face($('heldCard'),G.drawn);$('heldPower').hidden=!G.drawn||!G.eligible||!power(G.drawn);$('heldPower').textContent=G.drawn&&G.eligible?power(G.drawn)||'':'';
 $('activity').replaceChildren();G.log.forEach(item=>{let el=document.createElement('div');el.className='event';el.textContent=item.msg;$('activity').append(el)});activityPage=listPage('activity','activityPager',activityPage,4,p=>activityPage=p,'events');$('actions').replaceChildren();

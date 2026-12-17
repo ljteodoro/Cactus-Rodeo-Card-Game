@@ -191,7 +191,7 @@ export default {async fetch(req,env){
    const c=code(),token=secret();let prof=null,created=false;
    try{
     prof=await reserve(db,id,c,b.name);
-    const s=game(b.mode==='party'?'party':b.mode==='bot'?'bot':'friend',prof?.nickname||cleanName(b.name),token,b.difficulty==='easy'?'easy':'smart',b.bettingEnabled===true,prof);
+    const s=game(b.mode==='party'?'party':b.mode==='bot'?'bot':'friend',prof?.nickname||cleanName(b.name),token,b.difficulty==='easy'||b.difficulty==='hard'?b.difficulty:'medium',b.bettingEnabled===true,prof);
     await db.prepare('INSERT INTO rooms (code,state,version,created_at,updated_at) VALUES (?,?,0,?,?)').bind(c,JSON.stringify(s),Date.now(),Date.now()).run();created=true;
     return json({token,game:await publicGame(db,s,0,c,0)});
    }catch(e){if(prof&&!created)await release(db,id,c);throw e;}

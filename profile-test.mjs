@@ -69,6 +69,11 @@ await api('leave',{code:d.game.code,token:d.token},'a');pa=(await api('profile',
 assert.equal(pa.active_room,null);
 const guest=await api('create',{mode:'bot',bettingEnabled:true,name:'Guest'});assert.equal(guest.game.chips[0],90);assert.equal(guest.game.players[0].registered,false);
 assert.equal((await api('profile')).profile,null);
+for(const [sent,level] of [['easy','easy'],['medium','medium'],['hard','hard'],['smart','medium'],['other','medium']]){
+ const g=await api('create',{mode:'bot',difficulty:sent,bettingEnabled:false});
+ assert.equal(g.game.difficulty,level);
+ assert.equal(g.game.bettingEnabled,false);
+}
 const stale=await api('state',{code:guest.game.code,token:guest.token,knownVersion:guest.game.version});assert.equal(stale.unchanged,true);
 // Real worker room API: simultaneous joins cannot overbook; a late guest plays next round.
 const host=await api('create',{mode:'friend',name:'Host'}),room=host.game.code;

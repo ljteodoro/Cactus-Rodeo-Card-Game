@@ -1546,3 +1546,67 @@ body:has(#lobby:not([hidden])) header{position:relative;z-index:4}
  #game[data-solo-play] .round-table .center-area{left:42%}
  #game[data-solo-play] .round-table .table-bottom{left:68%}
 }
+
+/* Keep the original artwork visible by moving preferences out of the lobby. */
+#lobby .lobby-options{
+ display:block;width:min(100%,262px);padding:0;border:0;background:none;box-shadow:none;
+}
+#lobby .name-label{
+ display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:10px;white-space:nowrap;
+}
+#lobby .name-label input{flex:1;max-width:164px;min-width:0;min-height:40px}
+#settingsDialog{
+ background:#34241c;color:#fff0d3;border:1px solid #bd945f;border-radius:10px;
+ padding:16px;width:min(420px,calc(100vw - 30px));max-height:calc(100dvh - 28px);overflow:auto;
+}
+#settingsDialog .dialog-head{gap:12px}
+#settingsDialog .quiet{min-width:44px;min-height:44px;color:#fff0d3}
+#settingsDialog .game-settings{display:grid;gap:8px;margin:10px 0 15px}
+#settingsDialog .game-setting{
+ display:flex;align-items:center;justify-content:space-between;gap:18px;
+ padding:10px 12px;min-height:46px;background:#261a14;border:1px solid #a37b536b;border-radius:6px;
+ font-size:16px;font-weight:750;cursor:pointer;
+}
+#settingsDialog .game-setting small{display:block;font-size:12px;color:#e1c7a9;font-weight:500;line-height:1.35;margin-top:5px}
+#settingsDialog .game-setting input{appearance:none;position:relative;width:43px;height:26px;flex:0 0 43px;margin:0;cursor:pointer;border-radius:99px;background:#49382e;border:1px solid #ad8b66}
+#settingsDialog .game-setting input::before{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#f6deb6}
+#settingsDialog .game-setting input:checked{background:#396754;border-color:#a2bd9d}
+#settingsDialog .game-setting input:checked::before{translate:17px}
+#settingsDialog #doneSettings{min-height:44px}
+@media(max-width:440px){
+ body:has(#lobby:not([hidden])) header nav{gap:4px}
+ body:has(#lobby:not([hidden])) header #rulesBtn{padding-inline:6px}
+ body:has(#lobby:not([hidden])) header :is(#loginBtn,#profileBtn){width:auto;min-width:0;max-width:106px}
+}
+@media(max-width:760px){
+ #lobby .hero-art{right:16px}
+}
+@media(max-width:760px){
+ #lobby .intro .lead{max-width:24ch}
+ #lobby .intro .lead strong{display:block}
+}
+@media(min-width:351px) and (max-width:440px){
+ body:has(#lobby:not([hidden])) header .logo{font-size:13px;letter-spacing:.25px}
+ body:has(#lobby:not([hidden])) header nav :is(.quiet,.account-link){font-size:11px;padding-inline:6px}
+}
+
+/* Game menu: account, rules, gear in the same visual and keyboard order. */
+header.rodeo-header nav{justify-content:flex-end;min-width:0;margin-inline-start:auto}
+header.rodeo-header #settingsBtn{
+ display:grid;place-items:center;min-width:44px;min-height:44px;padding:6px;
+}
+header.rodeo-header #settingsBtn svg{display:block;width:22px;height:22px;pointer-events:none}
+header.rodeo-header :is(a,button):focus-visible{outline:2px solid #ffe0a4;outline-offset:2px}
+@media(max-width:760px){
+ body:has(#lobby:not([hidden])) header.rodeo-header{
+  display:flex;flex-direction:row;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 10px;
+ }
+ body:has(#lobby:not([hidden])) header.rodeo-header nav{align-self:center;flex-wrap:wrap;justify-content:flex-end}
+ body:has(#lobby:not([hidden])) header.rodeo-header :is(#loginBtn,#profileBtn){width:auto;min-width:0;max-width:110px;min-height:44px}
+ body:has(#lobby:not([hidden])) header.rodeo-header #rulesBtn{min-height:44px}
+ header.rodeo-header .logo{justify-content:flex-start;flex:0 0 auto;min-width:0}
+}
+@media(max-width:365px){
+ header.rodeo-header .logo{font-size:12px}
+ header.rodeo-header .logo-icon{display:none}
+}

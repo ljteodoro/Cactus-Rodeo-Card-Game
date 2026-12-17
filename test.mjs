@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 let core=await readFile('src/core.js','utf8');
 const {game,deal,act,botTurn,view,value,count,top,upgrade,seatFriend,expireCardTurn,CARD_TURN_MS}=await import('data:text/javascript;base64,'+Buffer.from(core+'\nexport {game,deal,act,botTurn,view,value,count,top,upgrade,seatFriend,expireCardTurn,CARD_TURN_MS}').toString('base64'));
 for(let i=0;i<100;i++){
- let s=game('bot','You','TOKEN','smart');
+ let s=game('bot','You','TOKEN',['easy','medium','hard'][i%3]);
  for(let t=0;t<80&&s.status==='playing';t++){
  if(s.turn===1){botTurn(s);continue}
  if(!count(s.hands[0])){act(s,0,{type:s.caller===null?'cactus':'end'});botTurn(s);continue}
@@ -24,7 +24,7 @@ act(s,0,{type:'rematch'});act(s,1,{type:'rematch'});assert.equal(s.round,2);asse
 console.log('100 full bot rounds plus match, penalty, queen swap, scoring, and rematch passed.');
 const counts=new Set();
 for(let i=0;i<240;i++){
- const s=game('party','You','TOKEN',i%2?'easy':'smart'),n=s.players.length;
+ const s=game('party','You','TOKEN',['easy','medium','hard'][i%3]),n=s.players.length;
  counts.add(n-1);assert.ok(n===5);assert.equal(new Set(s.players.map(p=>p.name)).size,n);
  assert.equal(s.stock.length,52-4*n);
  for(let t=0;t<150&&s.status==='playing';t++){
@@ -52,6 +52,20 @@ for(let i=1;i<party.players.length;i++){assert.equal(party.turn,i);act(party,i,{
 assert.equal(party.status,'finished');
 const spy=game('party','Host','TOKEN','smart');spy.stock.push({r:'J',s:'♣'});act(spy,0,{type:'draw',source:'stock'});act(spy,0,{type:'power'});act(spy,0,{type:'peek',owner:spy.players.length-1,i:2});assert.equal(view(spy,0,'X',1).reveal.owner,spy.players.length-1);assert.equal(view(spy,1,'X',1).reveal,null);
 console.log('240 party rounds passed: exactly four bots, card conservation, hidden hands, rematches, targeted swap and spy, and every player’s final turn.');
+
+// Hard spends a small potential gain on a legal peek when it is missing
+// information; Medium takes the immediate improvement. Both ignore unseen ranks.
+for(const [difficulty,want] of [['medium','replace'],['hard','peek']]){
+ const s=game('bot','You','token',difficulty);
+ s.turn=1;s.phase='draw';s.discard=[];
+ s.knowledge[1][1]=['7',null,'K','K'];
+ s.hands[1]=[{r:'7',s:'♠'},{r:'A',s:'♥'},{r:'K',s:'♣'},{r:'K',s:'♥'}];
+ s.stock.push({r:'6',s:'♦'});
+ botTurn(s);
+ assert.ok(s.motion.some(e=>e.type===want),difficulty);
+ assert.equal(s.motion.some(e=>e.type=== (want==='replace'?'peek':'replace')),false,difficulty);
+}
+console.log('Hard and Medium make different choices using only remembered ranks.');
 
 // Animation metadata must never include a hidden drawn or peeked card.
 const animated=game('party','Player','token','smart');

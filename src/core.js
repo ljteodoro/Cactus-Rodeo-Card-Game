@@ -201,7 +201,55 @@ function botBet(s,p){
  if(raises.length&&(aggressive||bluff)&&roll<(due?48:66)){action='raise';amount=raises[Math.min(raises.length-1,confidence>7&&roll<20?2:confidence>3?1:0)];}
  act(s,p,{type:'bet',action,amount});
 }
-function botTurn(s){let p=s.turn;if(s.status!=='playing'||!solo(s)||p===0)return;if(s.phase==='betting'){botBet(s,p);return}const idx=()=>s.hands[p].map((c,i)=>({i,v:guess(memories(s,p,p)[i]),c})).filter(x=>x.c).sort((a,b)=>b.v-a.v);const target=()=>opponents(s,p).flatMap(owner=>s.hands[owner].map((c,i)=>({owner,i,v:guess(memories(s,p,owner)[i]),c}))).filter(x=>x.c).sort((a,b)=>a.v-b.v);botMatch(s,p);if(!count(s.hands[p])||!s.stock.length&&!s.discard.length){act(s,p,{type:s.caller===null?'cactus':'end'});return}let t=top(s),candidate=idx()[0];let useDiscard=!!t&&(value(t)<candidate.v-0.2||t.usable&&power(t)==='peek'&&idx().some(x=>!memories(s,p,p)[x.i]));if(!s.stock.length&&s.discard.length===1)useDiscard=true;act(s,p,{type:'draw',source:useDiscard?'discard':'stock'});let c=s.drawn,pow=s.eligible&&power(c),easy=s.difficulty==='easy';let unknown=target().find(x=>!memories(s,p,x.owner)[x.i]);if(value(c)<candidate.v-(easy?1:0.3)){act(s,p,{type:'replace',i:candidate.i})}else if(pow&&((pow==='peek'&&idx().some(x=>!memories(s,p,p)[x.i]))||(pow==='spy'&&unknown)||(pow==='swap'&&target().length&&candidate.v>target()[0].v))){act(s,p,{type:'power'});if(pow==='peek')act(s,p,{type:'peek',i:idx().find(x=>!memories(s,p,p)[x.i]).i});if(pow==='spy')act(s,p,{type:'peek',i:unknown.i,owner:unknown.owner});if(pow==='swap'){let t=target()[0];act(s,p,{type:'swap',i:candidate.i,j:t.i,owner:t.owner})}}else act(s,p,{type:'discard'});botMatch(s,p);let est=idx().reduce((a,x)=>a+x.v,0),opp=Math.min(...opponents(s,p).map(owner=>s.hands[owner].reduce((a,x,i)=>a+(x?guess(memories(s,p,owner)[i]):0),0)));let call=s.caller===null&&(est<=(easy?4:6)||s.turns>=s.players.length*3&&est<opp-3||s.turns>s.players.length*14);act(s,p,{type:call?'cactus':'end'})}
+function botTurn(s){
+ const p=s.turn;
+ if(s.status!=='playing'||!solo(s)||p===0)return;
+ if(s.phase==='betting'){botBet(s,p);return}
+ const easy=s.difficulty==='easy',hard=s.difficulty==='hard';
+ // A bot can use remembered ranks, occupied slots and the public discard,
+ // never the actual rank of a facedown card it hasn't seen.
+ const own=()=>s.hands[p].flatMap((card,i)=>{
+  const rank=memories(s,p,p)[i];
+  return card?[{i,v:guess(rank),seen:!!rank}]:[];
+ }).sort((a,b)=>b.v-a.v);
+ const rivals=()=>opponents(s,p).flatMap(owner=>s.hands[owner].flatMap((card,i)=>{
+  const rank=memories(s,p,owner)[i];
+  return card?[{owner,i,v:guess(rank),seen:!!rank}]:[];
+ })).sort((a,b)=>a.v-b.v);
+ botMatch(s,p);
+ if(!count(s.hands[p])||!s.stock.length&&!s.discard.length){
+  act(s,p,{type:s.caller===null?'cactus':'end'});return;
+ }
+ const ownCards=own(),candidate=ownCards[0],opposing=rivals(),t=top(s);
+ const ownUnknown=ownCards.find(x=>!x.seen),rivalUnknown=opposing.find(x=>!x.seen);
+ const swapTarget=opposing[0];
+ const useful=pow=>pow==='peek'&&ownUnknown||pow==='spy'&&rivalUnknown||
+  pow==='swap'&&swapTarget&&(hard?swapTarget.seen&&candidate.v-swapTarget.v>=2:candidate.v>swapTarget.v);
+ const knownGain=t?candidate.v-value(t):0;
+ let useDiscard=!!t&&(hard
+  ?knownGain>=1.5||knownGain>0&&value(t)<=3||t.usable&&power(t)!=='spy'&&useful(power(t))
+  :knownGain>0.2||t.usable&&power(t)==='peek'&&ownUnknown);
+ if(!s.stock.length&&s.discard.length===1)useDiscard=true;
+ act(s,p,{type:'draw',source:useDiscard?'discard':'stock'});
+ const c=s.drawn,pow=s.eligible&&power(c),gain=candidate.v-value(c);
+ const powerWorthUsing=pow&&useful(pow);
+ const useBeforeSmallSwap=hard&&powerWorthUsing&&gain<1.5&&(pow==='peek'||pow==='swap');
+ if(gain>(easy?1:0.3)&&!useBeforeSmallSwap){
+  act(s,p,{type:'replace',i:candidate.i});
+ }else if(powerWorthUsing){
+  act(s,p,{type:'power'});
+  if(pow==='peek')act(s,p,{type:'peek',i:ownUnknown.i});
+  if(pow==='spy')act(s,p,{type:'peek',i:rivalUnknown.i,owner:rivalUnknown.owner});
+  if(pow==='swap')act(s,p,{type:'swap',i:candidate.i,j:swapTarget.i,owner:swapTarget.owner});
+ }else act(s,p,{type:'discard'});
+ botMatch(s,p);
+ const after=own(),est=after.reduce((a,x)=>a+x.v,0);
+ const opp=Math.min(...opponents(s,p).map(owner=>s.hands[owner].reduce((a,x,i)=>a+(x?guess(memories(s,p,owner)[i]):0),0)));
+ const late=s.turns>s.players.length*14;
+ const ahead=s.turns>=s.players.length*3&&est<opp-3;
+ const call=s.caller===null&&(est<=(easy?4:hard?5:6)||ahead&&(!hard||after.filter(x=>!x.seen).length<=1)||late);
+ act(s,p,{type:call?'cactus':'end'});
+}
 function closeTable(s,p){
  if(s.closed)return;
  if(s.status==='playing'){
