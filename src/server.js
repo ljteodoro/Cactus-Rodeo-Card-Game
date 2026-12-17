@@ -112,6 +112,21 @@ export default {async fetch(req,env){
   if(!file)return publicResponse(req,'Not found',{'content-type':'text/plain; charset=utf-8','x-robots-tag':'noindex'},404);
   if(req.method!=='GET'&&req.method!=='HEAD')return new Response(null,{status:405,headers:{allow:'GET, HEAD'}});
   const headers={'content-type':file.type,'cache-control':'public, max-age=31536000, immutable'};
+  if(file.type==='audio/mpeg'){
+   const data=Uint8Array.from(atob(file.data),c=>c.charCodeAt(0));
+   headers['accept-ranges']='bytes';
+   const range=req.method==='GET'?req.headers.get('range'):null;
+   if(range){
+    const m=/^bytes=(\d*)-(\d*)$/.exec(range);
+    const start=m?.[1]?Number(m[1]):Math.max(0,data.length-Number(m?.[2]));
+    const end=m?.[1]&&m[2]?Math.min(Number(m[2]),data.length-1):data.length-1;
+    if(!m||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>=data.length||end<start){
+     return publicResponse(req,null,{'accept-ranges':'bytes','content-range':'bytes */'+data.length,'cache-control':'no-store'},416);
+    }
+    return publicResponse(req,data.slice(start,end+1),{...headers,'content-range':'bytes '+start+'-'+end+'/'+data.length,'content-length':String(end-start+1)},206);
+   }
+   return publicResponse(req,data,{...headers,'content-length':String(data.length)});
+  }
   return publicResponse(req,req.method==='HEAD'?null:Uint8Array.from(atob(file.data),c=>c.charCodeAt(0)),headers);
  }
  if(url.pathname==='/favicon.png'||url.pathname==='/favicon.ico'){

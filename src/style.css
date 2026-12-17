@@ -1530,3 +1530,6 @@ body:has(#lobby:not([hidden])) header{position:relative;z-index:4}
 }
 
 #turnClock{font-size:12px;font-variant-numeric:tabular-nums;color:#ffe5a9;font-weight:700;margin:2px 0}
+#musicBtn.music-toggle{min-width:34px;min-height:34px;display:grid;place-items:center;padding:4px 8px;line-height:1;font-size:18px;font-weight:800;border-radius:8px}
+#musicBtn.music-toggle[aria-pressed="true"]{color:#262016;background:#ffd493;border-color:#ffe6b6}
+#musicBtn.music-toggle:focus-visible{outline:2px solid #ffe3a6;outline-offset:2px}

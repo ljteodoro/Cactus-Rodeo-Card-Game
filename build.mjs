@@ -20,6 +20,8 @@ for(const asset of ['hat','horseshoe','star','bandana','skull','boot','cactus','
 // The tiny local display font remains inline for a stable first paint.
 const rodeoFont=await readFile('src/assets/rodeo-woodtype.ttf');
 css=css.replace('__RODEO_FONT__','data:font/ttf;base64,'+rodeoFont.toString('base64'));
+const audioURL=async name=>assetURL(name,await readFile('src/assets/'+name),'audio/mpeg');
+const lobbyAudio=await audioURL('saloon-lobby.mp3'),tableAudio=await audioURL('saloon-table.mp3');
 const clientURL=assetURL('client.js',Buffer.from(js),'text/javascript; charset=utf-8');
 const favicons=Object.fromEntries(await Promise.all(['png','ico'].map(async ext=>[ext,(await readFile('src/assets/favicon.'+ext)).toString('base64')])));
 const socialImage=(await readFile('src/assets/share-image.jpg')).toString('base64');
@@ -28,4 +30,4 @@ const analytics=await readFile('src/analytics.js','utf8');
 const core=await readFile('src/core.js','utf8');
 const server=await readFile('src/server.js','utf8');
 await mkdir('dist/server',{recursive:true});
-await writeFile('dist/server/index.js', core+'\nconst STATIC_FILES = '+JSON.stringify(staticFiles)+';\nconst FAVICONS = '+JSON.stringify(favicons)+';\nconst SOCIAL_IMAGE = '+JSON.stringify(socialImage)+';\nconst ANALYTICS_JS = '+JSON.stringify(analytics)+';\n'+seo+'\nconst PAGE = '+JSON.stringify(page.replace('/*CSS*/',()=>css).replace('__CLIENT_URL__',()=>clientURL))+';\n'+server);
+await writeFile('dist/server/index.js', core+'\nconst STATIC_FILES = '+JSON.stringify(staticFiles)+';\nconst FAVICONS = '+JSON.stringify(favicons)+';\nconst SOCIAL_IMAGE = '+JSON.stringify(socialImage)+';\nconst ANALYTICS_JS = '+JSON.stringify(analytics)+';\n'+seo+'\nconst PAGE = '+JSON.stringify(page.replace('/*CSS*/',()=>css).replace('__CLIENT_URL__',()=>clientURL).replace('__LOBBY_AUDIO__',()=>lobbyAudio).replace('__TABLE_AUDIO__',()=>tableAudio))+';\n'+server);

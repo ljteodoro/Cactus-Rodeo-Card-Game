@@ -299,7 +299,7 @@ const {gzipSync}=await import('node:zlib');
 assert.ok(gzipSync(mobileHTML).length<60_000,'Homepage should stay below 60 KB compressed');
 assert.doesNotMatch(mobileHTML,/data:image\/webp;base64/);
 const assetPaths=[...new Set(mobileHTML.match(/\/assets\/[a-f0-9]{12}\/[\w.-]+/g))];
-assert.equal(assetPaths.length,19);
+assert.equal(assetPaths.length,21);
 assert.match(mobileHTML,/<script defer src="\/assets\/[a-f0-9]{12}\/client\.js"><\/script>/);
 assert.match(mobileHTML,/<button type="button" class="rodeo-analytics-settings">Analytics settings<\/button>/);
 const byName=new Map();
@@ -311,6 +311,13 @@ for(const path of assetPaths){
  if(path.endsWith('.webp')){
   assert.equal(r.headers.get('content-type'),'image/webp');
   assert.equal(Buffer.from(bytes.subarray(0,4)).toString(),'RIFF');
+ }else if(path.endsWith('.mp3')){
+  assert.equal(r.headers.get('content-type'),'audio/mpeg');
+  assert.ok(bytes.length<120_000);
+  const partial=await published.fetch(new Request(primary+path,{headers:{range:'bytes=0-1'}}),{});
+  assert.equal(partial.status,206);
+  assert.equal(partial.headers.get('content-range'),'bytes 0-1/'+bytes.length);
+  assert.deepEqual(new Uint8Array(await partial.arrayBuffer()),bytes.slice(0,2));
  }else assert.match(r.headers.get('content-type'),/javascript/);
  const headResponse=await published.fetch(new Request(primary+path,{method:'HEAD'}),{});
  assert.equal(headResponse.status,200);assert.equal(await headResponse.text(),'');
