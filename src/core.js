@@ -1,6 +1,6 @@
-const FRIEND_TURN_MS=60_000;
-function hasTurnClock(s){return s.mode==='friend'&&s.status==='playing'&&!s.closed&&s.phase!=='betting'}
-function armTurnClock(s,now=Date.now()){s.turnDeadline=hasTurnClock(s)?now+FRIEND_TURN_MS:null}
+const CARD_TURN_MS=60_000;
+function hasTurnClock(s){return s.status==='playing'&&!s.closed&&s.phase!=='betting'&&(s.mode==='friend'||(solo(s)&&s.turn===0))}
+function armTurnClock(s,now=Date.now()){s.turnDeadline=hasTurnClock(s)?now+CARD_TURN_MS:null}
 function expireCardTurn(s,now=Date.now()){
  if(!hasTurnClock(s)||!Number.isFinite(s.turnDeadline)||now<s.turnDeadline)return false;
  const p=s.turn;

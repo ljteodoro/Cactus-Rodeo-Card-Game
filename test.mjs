@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 let core=await readFile('src/core.js','utf8');
-const {game,deal,act,botTurn,view,value,count,top,upgrade,seatFriend,expireCardTurn,FRIEND_TURN_MS}=await import('data:text/javascript;base64,'+Buffer.from(core+'\nexport {game,deal,act,botTurn,view,value,count,top,upgrade,seatFriend,expireCardTurn,FRIEND_TURN_MS}').toString('base64'));
+const {game,deal,act,botTurn,view,value,count,top,upgrade,seatFriend,expireCardTurn,CARD_TURN_MS}=await import('data:text/javascript;base64,'+Buffer.from(core+'\nexport {game,deal,act,botTurn,view,value,count,top,upgrade,seatFriend,expireCardTurn,CARD_TURN_MS}').toString('base64'));
 for(let i=0;i<100;i++){
  let s=game('bot','You','TOKEN','smart');
  for(let t=0;t<80&&s.status==='playing';t++){
@@ -194,7 +194,7 @@ console.log('Invite controls passed: code copy, link copy, link paste, host chec
  assert.equal(view(friend,0,'ROOM',0).turnDeadline,null);
  act(friend,0,{type:'start'});
  const expiry=friend.turnDeadline;
- assert.equal(FRIEND_TURN_MS,60_000);assert.ok(expiry>Date.now());
+ assert.equal(CARD_TURN_MS,60_000);assert.ok(expiry>Date.now());
  assert.equal(expireCardTurn(friend,expiry-1),false);
  const hand=structuredClone(friend.hands[0]);
  act(friend,0,{type:'draw',source:'stock'});
@@ -216,7 +216,19 @@ console.log('Invite controls passed: code copy, link copy, link paste, host chec
  assert.equal(friend.turn,1);
  assert.equal(expireCardTurn(friend,friend.turnDeadline),true);
  assert.equal(friend.status,'finished');assert.equal(friend.turnDeadline,null);
- assert.equal(game('bot','Solo','B','smart').turnDeadline,null);
+ for(const mode of ['bot','party']){
+  const alone=game(mode,'Solo','B','smart');
+  const deadline=alone.turnDeadline;
+  assert.ok(Number.isFinite(deadline)&&deadline>Date.now());
+  assert.equal(expireCardTurn(alone,deadline-1),false);
+  assert.ok(expireCardTurn(alone,deadline));
+  assert.equal(alone.turn,1);assert.equal(alone.turnDeadline,null);
+  assert.equal(expireCardTurn(alone,deadline+600_000),false);
+  for(let i=0;i<alone.players.length&&alone.status==='playing'&&alone.turn!==0;i++)botTurn(alone);
+  assert.equal(alone.status,'playing');assert.equal(alone.turn,0);
+  assert.ok(alone.turnDeadline>Date.now());
+ }
+ assert.equal(game('bot','Solo','B','smart',true).turnDeadline,null);
  const betting=game('friend','Host','H','smart',true);
  seatFriend(betting,{name:'Guest',token:'G'},100);
  act(betting,0,{type:'start'});
@@ -224,5 +236,5 @@ console.log('Invite controls passed: code copy, link copy, link paste, host chec
  assert.equal(expireCardTurn(betting,Date.now()+600_000),false);
  act(betting,0,{type:'bet',action:'check'});act(betting,1,{type:'bet',action:'check'});
  assert.equal(betting.phase,'draw');assert.ok(betting.turnDeadline>Date.now());
- console.log('Friend timer checks passed: deadline, no reset on draw, held cards, final turn, and untimed betting/bots.');
+ console.log('Turn timer checks passed: friends, plain and party bots, held cards, final laps and untimed betting.');
 }

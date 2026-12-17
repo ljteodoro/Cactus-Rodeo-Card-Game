@@ -203,14 +203,13 @@ export default {async fetch(req,env){
    if((route==='state'||route==='move')&&hasTurnClock(s)){
     const now=Date.now();
     if(!Number.isFinite(s.turnDeadline)){
-     // Existing rooms receive a full minute on their first authenticated check.
+     // Existing rooms get a minute without invalidating a valid in-flight move.
      armTurnClock(s,now);
-     if(await save(db,row,s,{rosterOnly:true})){
-      if(route==='state')return json({game:await publicGame(db,s,p,c,row.version+1)});
+     if(route==='state'){
+      if(await save(db,row,s,{rosterOnly:true}))return json({game:await publicGame(db,s,p,c,row.version+1)});
+      continue;
      }
-     continue;
-    }
-    if(expireCardTurn(s,now)){
+    }else if(expireCardTurn(s,now)){
      if(await save(db,row,s)){
       const game=await publicGame(db,s,p,c,row.version+1);
       return route==='state'?json({game}):json({error:'That turn timed out.',game},409);
