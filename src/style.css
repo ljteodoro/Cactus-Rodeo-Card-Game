@@ -1610,3 +1610,21 @@ header.rodeo-header :is(a,button):focus-visible{outline:2px solid #ffe0a4;outlin
  header.rodeo-header .logo{font-size:12px}
  header.rodeo-header .logo-icon{display:none}
 }
+
+/* Keep Rules readable on mobile rather than shrinking an entire section. */
+@media(max-width:760px),(orientation:landscape) and (max-height:460px) and (max-width:1000px){
+ #rules{
+  --mobile-rules-scroll:1;
+  padding:0;overflow:auto;
+  scroll-padding-block:56px 12px;
+  overscroll-behavior:contain;
+ }
+ #rules .dialog-content{padding:0 12px 12px}
+ #rules .dialog-head{
+  position:sticky;top:0;z-index:2;
+  margin-inline:-12px;padding:4px 12px;
+  background:#fff2d7;border-bottom:1px solid #ccb080;
+ }
+ #rules :is(.tab-btn,#closeRules,#doneRules){min-height:44px}
+ #rules #closeRules{min-width:44px}
+}
